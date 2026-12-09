@@ -21,7 +21,10 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 ### 🚀 Quick Installation Guide (Even for Beginners!)
 Since this might run on popular GitHub profiles, here is the foolproof setup guide:
 
-1. **Clone or Copy** the `rpg` directory into your sandbox `/root/rpg/`.
+1. **Clone the repository directly into your sandbox root:**
+   ```bash
+   git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
+   ```
 2. **Configure your System Prompt (Soul):**
    Copy the Game Master prompt from [`prompts/game_master.md`](prompts/game_master.md) and paste it into your Kai System/Soul instructions. *(Note: You can change the language setting inside the prompt to English, German, or any other language!)*
 3. **Configure your Heartbeat:**
@@ -68,7 +71,10 @@ Dieses Repository enthält die vollständige Engine für textbasierte Rollenspie
 Konfiguriere am besten **mindestens zwei verschiedene KI-Provider** (z. B. einen kostenlosen Gemini API Key und einen kostenlosen OpenRouter Key oder OpenCode). Sollte ein Modell ausfallen oder ein Rate-Limit erreichen, springt das andere nahtlos ein.
 
 ### 🛠️ Einrichtungsschritte
-1. Kopiere das `rpg`-Verzeichnis in dein `/root/`-Verzeichnis der Sandbox.
+1. Klone das Repository direkt in das Root-Verzeichnis deiner Sandbox:
+   ```bash
+   git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
+   ```
 2. Trage den GM-Systemprompt aus [`prompts/game_master.md`](prompts/game_master.md) in deine Kai-Systemanweisungen ein (die Sprache lässt sich dort direkt anpassen).
 3. Trage den Heartbeat-Prompt aus [`prompts/heartbeat.md`](prompts/heartbeat.md) in die Heartbeat-Einstellungen von Kai ein.
 4. Starte das Spiel in `state.json` (`"paused": false`) und los geht's!
