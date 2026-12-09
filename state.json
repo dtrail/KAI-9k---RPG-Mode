@@ -1,103 +1,44 @@
 {
-  "campaign": "Neon Ash",
-  "paused": true,
-  "character_created": true,
+  "name": "Godis",
+  "archetype": "Netrunner",
+  "hp": 11,
+  "max_hp": 11,
+  "essenz": 5.5,
+  "credits": 0,
+  "xp": 0,
+  "armor": 1,
+  "location": "Sektor 2 – Arasaka-Relais",
   "world_tick": 9,
-  "world_time": "2089-11-14 22:55",
-  "player": {
-    "name": "Godis",
-    "archetype": "Netrunner",
-    "hp": 11,
-    "max_hp": 11,
-    "essence": 5.5,
-    "max_essence": 6.0,
-    "edge": 2,
-    "max_edge": 2,
-    "armor": 1,
-    "credits": 0,
-    "stats": {
-      "KOER": -1,
-      "REF": 0,
-      "TEC": 2,
-      "VER": 1,
-      "PRAE": 0
-    },
-    "cyberware": [
-      {
-        "name": "Neural-Link",
-        "essence_cost": 0.5,
-        "effect": "Direktes Interface f\u00fcr Cyberdecks"
-      }
-    ],
-    "inventory": [
-      {
-        "name": "Cyberdeck Mk.II",
-        "type": "gear",
-        "bonus": "+1 Hacking",
-        "value": 300
-      },
-      {
-        "name": "Billiges Kommlink",
-        "type": "gear",
-        "bonus": "Kommunikation",
-        "value": 40
-      },
-      {
-        "name": "Regenmantel",
-        "type": "gear",
-        "bonus": "Witterungsschutz",
-        "value": 30
-      },
-      {
-        "name": "Stimpack",
-        "type": "consumable",
-        "qty": 1,
-        "effect": "Heilt 1d6+2 HP",
-        "value": 60
-      },
-      {
-        "name": "Kevlar-Vest",
-        "type": "gear",
-        "bonus": "+1 R\u00fcstung (Torso)",
-        "value": 150
-      }
-    ],
-    "equipped": {
-      "head": null,
-      "torso": "Regenmantel (+0 R\u00fcstung, Wetterschutz)",
-      "hands": null,
-      "deck": "Cyberdeck Mk.I (+0 Hacking)"
-    },
-    "conditions": [],
-    "xp": 0,
-    "skills": {
-      "Icebreaking": 2,
-      "Recherche": 1
-    }
+  "paused": false,
+  "pending_events": [],
+  "inventory": ["Stimpack (Heilt 1d6+2 HP)", "Billiges Kommlink"],
+  "equipment": {
+    "head": "Leer",
+    "torso": "Kevlar-Weste (+1 Rüstung) + Regenmantel",
+    "hands_weapon": "Leer",
+    "cyberdeck": "Cyberdeck Mk.II (+1 Hacking)"
   },
-  "location": {
-    "name": "Sektor 3 \u2013 Der Neon-Keller",
-    "danger_level": 1,
-    "notes": "Fixer Mireks schallged\u00e4mpfte Kabine mit Monitoren und Synthetik-Kaffeeduft."
+  "skills": {
+    "Icebreaking": "+2",
+    "Recherche": "+1"
   },
-  "quests": [
-    {
-      "id": "q_kurogane_node",
-      "title": "Der kalte Datenkern",
-      "status": "completed",
-      "notes": "Erfolgreich bei Mirek abgeliefert. 300 Cr erhalten."
-    },
-    {
-      "id": "q_next_gig",
-      "title": "Schatten des Konzerns",
-      "status": "active",
-      "notes": "Mirek hat einen dubiosen Nachfolgeauftrag f\u00fcr Godis."
-    }
-  ],
+  "attributes": {
+    "KOER": "-1",
+    "REF": "0",
+    "TEC": "+2",
+    "VER": "+1",
+    "PRAE": "0"
+  },
+  "cyberware": ["Neural-Link (-0.5 Essenz | Direktes Interface für Cyberdecks)"],
+  "quests": {
+    "active": "Operation: Arasaka-Extraktion",
+    "target": "Ingenieur Shiro im Relais in Sektor 2 finden und für 500 Cr extrahieren",
+    "danger": "3/5"
+  },
   "factions": {
     "Kurogane Corp": -1,
     "Rostengel Gang": 0,
-    "Fixer Netzwerk": 1
-  },
-  "pending_events": []
+    "Fixer Netzwerk": +1,
+    "Arasaka Corp": -1
+  }
 }
