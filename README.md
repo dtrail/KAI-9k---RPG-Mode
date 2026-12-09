@@ -11,6 +11,13 @@ Welcome to the **Kai 9000 Text-RPG Engine**, a complete framework that transform
 ### 💡 Low-Cost / Free-Tier Setup Recommendation
 To ensure seamless gameplay and prevent rate limits or downtime, **we strongly recommend configuring at least two different AI providers** (e.g., your free Gemini API key combined with a free OpenRouter API key, or OpenCode). If one provider hits a rate limit or encounters an error, Kai or your background system can seamlessly fall back to the secondary model, keeping the game world alive and responsive.
 
+
+### ⚙️ Kai App Configuration (Heartbeat & Background Mode)
+To get the full autonomous RPG experience, configure Kai's built-in features:
+1. **Heartbeat Settings:** Enable Heartbeat in Kai's agent settings. Set it to run the Silent Worker prompt (found in [`prompts/heartbeat.md`](prompts/heartbeat.md)). This periodically checks `state.json`, advances time, and sends push notifications on critical events without interrupting your chat flow.
+2. **Background / Persistent Shell:** The engine leverages Debian sandbox tools (`execute_shell_command`, background processes) to keep state persistent across turns and sessions.
+3. **Dynamic UI (`kai-ui`):** The Game Master outputs structured JSON blocks (` ```kai-ui `) that render native interactive buttons, tabs, badges, and stats inside your mobile app.
+
 ### 🚀 Quick Installation Guide (Even for Beginners!)
 Since this might run on popular GitHub profiles, here is the foolproof setup guide:
 
