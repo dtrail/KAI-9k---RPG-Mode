@@ -24,9 +24,11 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 - **Custom Worlds:** Want fantasy, horror, or post-apocalypse? Use the included template in `templates/empty_world/` or simply **prompt your Kai AI** directly in the chat to generate a brand new world, rules, and starting location based on your custom prompt!
 
 ### ▶️ How to Start the Game
-1. Ensure your system prompt and heartbeat are configured.
-2. Unpause the game by setting `"paused": false` in `/root/rpg/state.json`.
-3. Send a message to your Kai agent (e.g., *"Wake up Godis, let's start the adventure"* or click a button in the UI) to trigger the Game Master and kick off your first turn!
+1. **Configure System Prompt & Heartbeat** (as shown above).
+2. **Unpause the Game:** Open `/root/rpg/state.json` and ensure `"paused": false`.
+3. **Send a Start Prompt in Chat:** Type a welcoming message to your Kai agent in a new chat to kick off the Game Master and render your first interactive UI block. For example:
+   > *"Wake up Runner, let's start the adventure in Neon Ash. Give me my first status and scene!"*
+
 
 ### 🚀 Quick Installation Guide (Even for Beginners!)
 Since this might run on popular GitHub profiles, here is the foolproof setup guide:
