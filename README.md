@@ -18,6 +18,16 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 2. **Background / Persistent Shell:** The engine leverages Debian sandbox tools (`execute_shell_command`, background processes) to keep state persistent across turns and sessions.
 3. **Dynamic UI (`kai-ui`):** The Game Master outputs structured JSON blocks (` ```kai-ui `) that render native interactive buttons, tabs, badges, and stats inside your mobile app.
 
+
+### 🌍 Cyberpunk RED Lite & Custom Worlds (AI-Powered Generation)
+- **Default Setting:** Out of the box, the engine runs **"Neon Ash"**, a gritty, turn-based cyberpunk setting inspired by *Cyberpunk RED Lite* (attributes, skills, combat ticks, hacking, and inventory management).
+- **Custom Worlds:** Want fantasy, horror, or post-apocalypse? Use the included template in `templates/empty_world/` or simply **prompt your Kai AI** directly in the chat to generate a brand new world, rules, and starting location based on your custom prompt!
+
+### ▶️ How to Start the Game
+1. Ensure your system prompt and heartbeat are configured.
+2. Unpause the game by setting `"paused": false` in `/root/rpg/state.json`.
+3. Send a message to your Kai agent (e.g., *"Wake up Godis, let's start the adventure"* or click a button in the UI) to trigger the Game Master and kick off your first turn!
+
 ### 🚀 Quick Installation Guide (Even for Beginners!)
 Since this might run on popular GitHub profiles, here is the foolproof setup guide:
 
