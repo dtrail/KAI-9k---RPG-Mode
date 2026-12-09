@@ -1,0 +1,7 @@
+# Personal game saves & logs (ignored so local play never conflicts with public repo)
+state.json
+log.md
+
+# Temporary helper scripts
+*.py
+screenshots_b64.txt
