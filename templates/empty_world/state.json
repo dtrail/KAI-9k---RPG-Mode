@@ -1,0 +1,14 @@
+{
+  "name": "Held",
+  "archetype": "Abenteurer",
+  "hp": 10,
+  "max_hp": 10,
+  "essenz": 6.0,
+  "credits": 100,
+  "xp": 0,
+  "location": "Startpunkt",
+  "world_tick": 1,
+  "paused": false,
+  "pending_events": [],
+  "inventory": []
+}
