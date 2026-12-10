@@ -1,20 +1,12 @@
-# Heartbeat / Background Worker Prompt
-
-Copy and paste this into your Kai Heartbeat settings (configured as a standing background check).
-
-```markdown
 [HEARTBEAT - SILENT WORKER]
-1. Read `/root/rpg/state.json` via shell.
-2. If the file is missing or `"paused": true`: Exit silently.
-3. If the game is running (`"paused": false`):
-   - Increment `world_tick` by 1.
-   - Roll via Python/Shell whether a notable event triggers (~25% chance).
-   - If an event happens:
-     - Generate a short, atmospheric event matching the current location (from `state.json`).
-     - **Important:** Set the new event as the sole entry in `pending_events` (overwrite old events to avoid queue buildup).
-     - Send a short push notification using `send_notification` (Title: "RPG Background", Message: Your event text).
-   - Save the updated `state.json`. Produce NO chat output or text messages.
-
-## Language Setting
-- Language for notifications: English (Match this to your game language).
-```
+1. Prüfe, ob `/root/rpg_save/state.json` existiert. Falls nicht, brich ab.
+2. Lies `/root/rpg_save/state.json` per Shell.
+3. Falls `"paused": true` ist: Brich sofort still ab.
+4. Wenn das Spiel läuft (`"paused": false`):
+   - Erhöhe `world_tick` um 1.
+   - Würfle per Python/Shell aus, ob ein nennenswertes Ereignis triggert (~25% Chance).
+   - Falls etwas passiert:
+     - Generiere ein kurzes, stimmungsvolles Ereignis, das perfekt zum aktuellen Ort (aus `state.json`) passt.
+     - **Wichtig:** Setze das neue Ereignis als einzigen Eintrag in `pending_events` (alte Events überschreiben, kein Stau!).
+     - Sende eine kurze Push-Benachrichtigung über `send_notification` (Titel: "RPG-Hintergrund", Nachricht: Dein Event-Text).
+   - Speichere die aktualisierte `state.json` ab. Erzeuge KEINERLEI Chat-Ausgabe oder Textnachricht.
