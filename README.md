@@ -57,6 +57,7 @@ Since this might run on popular GitHub profiles, here is the foolproof setup gui
 - Multiplayer! Should be possible by implementing a self-hosted local server directly in Kai's Apline environment. It then could be shared inside a LAN or otherwise even made public with secured access. For example, using an SSH tunnel or a Python Backend Server (FastAPI / WebSockets) could do it.
 - The point above could even solve another problem I'm thinking about - image generation! Since the app doesn't support direct use of image generating models, we could call them from the backend and provide the images via our custom backend server to send them directly into the chat! Even the use of small image models that can be run on a phone (Stable Diffusion Tiny, LCM or LoRa) would be possible. We could expose a small WebUI and at the same time, which basically runs the game inside aa browser window, but still in the app's chat. And if we use a custom server anyway, it could also handle the game logics more efficiently - all still running on the device.
 - If somehow possible (maybe now, maybe with future app versions), including sounds and music would be great as well. I'm looking for ways to make it real.
+- For now, if you want some ambient music, you can always play some playlists via Youtube or Spotify while playing.
 So stay tuned! It's just the beginning :-)
 
 
