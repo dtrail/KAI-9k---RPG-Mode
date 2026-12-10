@@ -11,6 +11,12 @@ Welcome to the **Kai 9000 Text-RPG Engine**, a complete framework that transform
 ### 💡 Low-Cost / Free-Tier Setup Recommendation
 To ensure seamless gameplay and prevent rate limits or downtime, **we strongly recommend configuring at least two different AI providers** (e.g., your free Gemini API key combined with a free OpenRouter API key, or OpenCode). If one provider hits a rate limit or encounters an error, Kai or your background system can seamlessly fall back to the secondary model, keeping the game world alive and responsive.
 
+Recommended models:
+
+- Gemini 3.5 Flash Lite (Via Gemini API. blazingly fast and reliable. High free tier usage limits!)
+- Nemotron 3.5 Super VL (Via OpenRouter. Similarly fast and reliable. Good alternative to Gemini)
+- Deepseek V4 Flash Free (via OpenCode. Works great, too.)
+
 
 ### ⚙️ Kai App Configuration (Heartbeat & Background Mode)
 To get the full autonomous RPG experience, configure Kai's built-in features:
@@ -46,6 +52,12 @@ Since this might run on popular GitHub profiles, here is the foolproof setup gui
    Ensure `"paused": false` in `state.json`, open your chat, and enjoy!
 
 ---
+
+### ▶️ Things to come later
+- Multiplayer! Should be possible by implementing a self-hosted local server directly in Kai's Apline environment. It then could be shared inside a LAN or otherwise even made public with secured access. For example, using an SSH tunnel or a Python Backend Server (FastAPI / WebSockets) could do it.
+- The point above could even solve another problem I'm thinking about - image generation! Since the app doesn't support direct use of image generating models, we could call them from the backend and provide the images via our custom backend server to send them directly into the chat! Even the use of small image models that can be run on a phone (Stable Diffusion Tiny, LCM or LoRa) would be possible. We could expose a small WebUI and at the same time, which basically runs the game inside aa browser window, but still in the app's chat. And if we use a custom server anyway, it could also handle the game logics more efficiently - all still running on the device.
+- If somehow possible (maybe now, maybe with future app versions), including sounds and music would be great as well. I'm looking for ways to make it real.
+So stay tuned! It's just the beginning :-)
 
 
 
