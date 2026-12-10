@@ -64,7 +64,7 @@ Your save files under `/root/rpg_save/` remain completely untouched and are neve
 
 1. **Configure System Prompt (Soul):** Copy the Game Master prompt from [`prompts/soul.txt`](prompts/soul.txt) and paste it into your Kai System/Soul instructions.
 2. **Configure your Heartbeat:** Use [`prompts/heartbeat.md`](prompts/heartbeat.md) in Kai's settings. It runs silently, updates `world_tick`, checks for random events (~25%), and sends push notifications when something happens.
-3. **Unpause the Game:** Open `/root/rpg_save/state.json` and ensure `"paused": false`.
+3. **Unpause / Pause the Game:** Use the **Pause/Unpause button** in the Kai-UI interface, or simply type "pause" or "unpause" in the chat. No shell editing needed.
 4. **Send a Start Prompt in Chat:** Type a welcoming message to your Kai agent:
    > *"Wake up Runner, let's start the adventure in Neon Ash. Give me my first status and scene!"*
 
@@ -79,7 +79,7 @@ Your save files under `/root/rpg_save/` remain completely untouched and are neve
    ```
 3. **Configure your System Prompt (Soul)** using `prompts/soul.txt`.
 4. **Configure your Heartbeat** using `prompts/heartbeat.md`.
-5. **Start Playing:** Ensure `"paused": false` in `/root/rpg_save/state.json`, open your chat, and enjoy!
+5. **Start Playing:** Use the **Pause/Unpause button** in the Kai-UI interface (or type "unpause" in chat) to start the game, then open your chat and enjoy!
 
 ---
 
