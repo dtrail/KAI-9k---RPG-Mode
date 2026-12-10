@@ -33,15 +33,16 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 ### 🚀 Quick Installation Guide (Even for Beginners!)
 Since this might run on popular GitHub profiles, here is the foolproof setup guide:
 
-1. **Clone the repository directly into your sandbox root:**
+1. Get Kai 9000 here: https://kai9000.com
+2. **Clone the repository directly into your sandbox root:**
    ```bash
    git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
    ```
-2. **Configure your System Prompt (Soul):**
+3. **Configure your System Prompt (Soul):**
    Copy the Game Master prompt from [`prompts/game_master.md`](prompts/game_master.md) and paste it into your Kai System/Soul instructions. *(Note: You can change the language setting inside the prompt to English, German, or any other language!)*
-3. **Configure your Heartbeat:**
+4. **Configure your Heartbeat:**
    In Kai's settings, set up your Heartbeat task using the Silent Worker prompt found in [`prompts/heartbeat.md`](prompts/heartbeat.md). This runs quietly in the background, updates time, and sends push notifications when events occur.
-4. **Start Playing:**
+5. **Start Playing:**
    Ensure `"paused": false` in `state.json`, open your chat, and enjoy!
 
 ---
