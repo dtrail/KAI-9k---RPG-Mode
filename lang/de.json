@@ -264,5 +264,8 @@
   "w_reroll_error": "Fehler beim Neu-Würfeln.",
   "w_loading_voices": "Lade Stimmen…",
   "w_voices_loaded": "{n} ElevenLabs-Stimmen geladen.",
-  "w_runner": "Runner"
+  "w_runner": "Runner",
+  "w_battery_title": "🔋 WebUI am Leben halten",
+  "w_battery": "Android beendet Browser im Hintergrund, um Akku zu sparen, und die Vertonung bricht dann mitten in der Szene ab. Stell deinen Browser auf uneingeschränkt: Einstellungen → Apps → [dein Browser] → Akku → „Nicht eingeschränkt“. Dasselbe für die Kai-App, falls Heartbeat-Ereignisse ausbleiben.",
+  "w_battery_ok": "Verstanden"
 }

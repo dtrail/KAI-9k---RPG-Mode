@@ -37,6 +37,13 @@
 <body>
     <h1>NEON ASH // TERMINAL v2.5</h1>
 
+    <div class="card" id="battery-note" style="border-color:var(--accent2);">
+        <strong>{{w_battery_title}}</strong>
+        <p style="font-size:0.8rem; margin:6px 0;">{{w_battery}}</p>
+        <button class="secondary" style="font-size:0.75rem;" onclick="localStorage.setItem('batteryNoteOk','1'); this.parentNode.style.display='none';">{{w_battery_ok}}</button>
+    </div>
+    <script>if (localStorage.getItem('batteryNoteOk')) document.getElementById('battery-note').style.display = 'none';</script>
+
     <div class="tabs">
         <div class="tab active" onclick="switchTab('hud', this)">{{w_tab_hud}}</div>
         
@@ -83,7 +90,8 @@
             </div>
             <button onclick="loadModels(true)" class="secondary" style="font-size:0.75rem;">{{w_load_models}}</button>
             <span id="model-status" style="font-size:0.75rem; opacity:0.8;"></span><br><br>
-            <label><input type="checkbox" id="audio-toggle" > {{w_audio_on}}</label><br><br>
+            <label><input type="checkbox" id="audio-toggle" > {{w_audio_on}}</label>
+            <p style="font-size:0.75rem; opacity:0.8; margin:4px 0 10px 0;">{{w_battery_title}}: {{w_battery}}</p>
             <label>{{w_engine}}</label><br>
             <select id="tts-engine"  style="width:100%">
                 <option value="gemini">{{w_eng_gemini}}</option>

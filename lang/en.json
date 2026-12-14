@@ -264,5 +264,8 @@
   "w_reroll_error": "Error while re-rolling.",
   "w_loading_voices": "Loading voices…",
   "w_voices_loaded": "{n} ElevenLabs voices loaded.",
-  "w_runner": "Runner"
+  "w_runner": "Runner",
+  "w_battery_title": "🔋 Keep the WebUI alive",
+  "w_battery": "Android stops browsers in the background to save battery, and the narration then stops mid-scene. Set your browser to unrestricted: Settings → Apps → [your browser] → Battery → \"Unrestricted\". Do the same for the Kai app if heartbeat events stop arriving.",
+  "w_battery_ok": "Got it"
 }
