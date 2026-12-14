@@ -140,6 +140,9 @@ def repair(state):
     return fixes
 
 
+WORLD_KEYS = ("player", "character_created", "location", "map", "hp", "stats", "name", "world_tick")
+
+
 def check(path=None):
     """-> (state | None, [messages]). Writes repairs back and keeps backups."""
     path = path or rpgpaths.STATE_PATH
@@ -153,6 +156,18 @@ def check(path=None):
     except ValueError:
         raw_ok = False
     state = rpgpaths.load_json(path)  # lenient: '+1' numbers, trailing commas
+    if isinstance(state, dict) and not any(k in state for k in WORLD_KEYS):
+        # e.g. a model wrote {"language": "de"} over the whole save: nothing left to keep
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        broken = os.path.join(BACKUP_DIR, f"broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        shutil.copyfile(path, broken)
+        lang = state.get("language")
+        rpgpaths.ensure_save_dir("neon_ash", lang or "en", overwrite=True)
+        state = rpgpaths.load_json(path)
+        if lang:
+            state["language"] = lang
+        rpgpaths.save_json(path, state)
+        return state, [i18n.t("sc_rebuilt", lang or "en", broken=os.path.basename(broken))]
     if not isinstance(state, dict):
         os.makedirs(BACKUP_DIR, exist_ok=True)
         broken = os.path.join(BACKUP_DIR, f"broken-{time.strftime('%Y%m%d-%H%M%S')}.json")

@@ -177,6 +177,7 @@
   "sc_bad_json": "state.json hatte ungültiges JSON (z. B. '+1' oder Komma zu viel) → repariert",
   "sc_restored": "state.json war kaputt → letztes gutes Backup {name} wiederhergestellt (kaputte Datei aufgehoben: backups/{broken})",
   "sc_no_backup": "state.json ist kaputt und es gibt kein Backup (kaputte Datei: {broken})",
+  "sc_rebuilt": "state.json hatte die Spielwelt verloren → neue Welt aus der Vorlage angelegt (alte Datei aufgehoben: backups/{broken})",
   "sc_fixed": "Werte repariert: {list}",
   "sc_luck": "Glück {a} → {b}",
   "sc_not_list": "{key} war keine Liste → [{v}]",

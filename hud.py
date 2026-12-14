@@ -699,6 +699,10 @@ def main(argv=None):
     p.add_argument("--create", action="store_true", help="character-creation form")
     a = p.parse_args(argv)
     if a.create:
+        try:
+            savecheck.check()  # repair a gutted save before showing the form
+        except Exception:
+            pass
         return emit(creation_form(), a.check)
 
     try:

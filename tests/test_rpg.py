@@ -1136,3 +1136,27 @@ class ModeTipTests(unittest.TestCase):
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("de") | {"character_created": True})
         self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json("--interactive"))
         self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json())
+
+
+class GuttedSaveTests(unittest.TestCase):
+    def test_model_overwrote_save_with_language_only(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, {"language": "en"})
+        with mock.patch("sys.stdout", io.StringIO()) as o:
+            hud.main(["--create"])
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertEqual(st["language"], "en")
+        self.assertIn("Sector 1", st["location"]["name"])
+        self.assertFalse(st["character_created"])
+        self.assertIn("New character", o.getvalue())
+
+    def test_gutted_without_language_gets_picker(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, {"foo": 1})
+        with mock.patch("sys.stdout", io.StringIO()) as o:
+            hud.main(["--create"])
+        self.assertIn("set_language", o.getvalue())
+
+    def test_soul_forbids_guessing_the_language(self):
+        with open(os.path.join(ROOT, "prompts", "soul.txt"), encoding="utf-8") as f:
+            soul = f.read()
+        self.assertIn("NEVER set or guess `language`", soul)
+        self.assertNotIn("= German", soul)

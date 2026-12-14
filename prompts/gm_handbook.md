@@ -8,7 +8,7 @@ Read this file once at the start of every session. The soul only holds the core.
 - Write valid JSON (numbers without `+`). Never take numbers from memory.
 
 ## Game language
-- `language` in `state.json` (code like `en`, `de`, `es`; missing on old saves = German). Everything the player reads is in that language: narration, dialogue, `--scene`, action labels, alerts, new place names, items, quests.
+- `language` in `state.json` (code like `en`, `de`, `es`). Missing → the player hasn't chosen yet: run `hud.py --create`, it shows the language picker. NEVER set or guess it yourself, never write `state.json` by hand for it. Everything the player reads is in that language: narration, dialogue, `--scene`, action labels, alerts, new place names, items, quests.
 - Skills may be stored under English or German names; `engine.py` understands both. Keep names as they are in the save.
 - The player wants another language → `python3 /root/rpg/engine.py language "<language>"`, then go on in that language.
 - If the engine says there is no UI pack for the language: do the one-time translation it describes (translate `/root/rpg/lang/en.json`, then `python3 /root/rpg/i18n.py install <code> <file>`). Until then menus are English.

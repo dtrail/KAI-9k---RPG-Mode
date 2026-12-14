@@ -12,7 +12,7 @@ NEVER move the player character: `location` stays unchanged. Events come to the 
      chance = 10 % + 5 % × `danger_level` of the current place (danger 1 → 15 %, danger 5 → 35 %).
      An expired timer always triggers.
    - If something happens:
-     - Write a short, atmospheric event that fits the current place and situation (commlink ping, warning signal, rumour, patrol …) in the game language (`language` in `state.json`; missing = German).
+     - Write a short, atmospheric event that fits the current place and situation (commlink ping, warning signal, rumour, patrol …) in the game language (`language` in `state.json`; if missing, the language of the place names).
      - At most ONE heartbeat event: replace an older heartbeat event, but never delete travel events (entries starting with 🚧).
      - Send exactly one push notification via `send_notification` (title: "RPG", message: the event text).
    - If nothing happens: no notification.
