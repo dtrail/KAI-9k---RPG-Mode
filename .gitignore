@@ -14,3 +14,5 @@ __pycache__/
 # Local scratch files
 screenshots_b64.txt
 update_readme*.py
+characters.json
+voice_catalog.json

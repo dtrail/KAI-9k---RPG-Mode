@@ -120,8 +120,8 @@ Rules that matter:
    narrating in the NPC's voice — the narrator "stays Dex".
 2. **Untagged text before the first tag** is narrated as `[Narrator]`.
 3. Recognised tags: `[Narrator]` / `[GM]`, `[Player_Name]` / `[Runner]`, plus any NPC name
-   (e.g. `[Dex]`, `[Shiro]`) that has a voice mapping. Unknown tags fall back to the
-   narrator voice — so introduce new NPCs with a mapping entry (see below).
+   (e.g. `[Dex]`, `[Shiro]`) that has a voice mapping. Unknown tags are
+   auto-registered with a gender-matching voice (see "Character voices & gender").
 4. The Web-UI narrates the **latest** scene (`/root/rpg_save/latest_scene.json`), not an
    older buffer. If you hear an old shop-entry text, the scene file has not been
    updated yet — trigger a fresh scene first, then press *"Letzte Szene vertonen"*.
@@ -130,15 +130,42 @@ Rules that matter:
 
 - The player character's `gender` is stored in `state.json` (set during character
   setup, e.g. `"gender": "männlich"`). When the GM speaks *for* the player character
-  (`[Godis]`), the matching male/female voice for that engine is used.
+  (`[Godis]` / `[Player_Name]`), the matching male/female voice for that engine is used.
+- **Every character has a fixed gender** (male/female/neutral) in the character
+  registry (`/root/rpg_save/characters.json`). It is set once — at the character's
+  first appearance via the tag (`[Mira|w|ruhig, spöttisch]: ...`) or in the WebUI
+  character editor — and cannot silently flip afterwards (the API answers `409`
+  unless you force it). This prevents the classic bug of a male NPC suddenly
+  speaking with a female voice because a stale default mapping survived.
+- **Automatic voice assignment for new speakers:** on first sight the server picks
+  a base voice from the gender-matching pool — Gemini's known prebuilt voices, or
+  ElevenLabs voices loaded live from your account (`GET /v2/voices`, button
+  "🔄 ElevenLabs-Stimmen laden" in the WebUI; cached in `voice_catalog.json`) —
+  plus a small *deterministic* per-character pitch/speed/stability offset
+  (hash of the speaker key, pitch clamped to ±6 %). Same character → same voice
+  and same offsets in every scene, never re-rolled. Two NPCs sharing one base
+  voice still sound like different people thanks to the pitch/style offsets.
 - Each speaker key can have its own voice:
-  - **Gemini:** prebuilt voice names (`gemini_voices` in settings, defaults:
-    narrator `Kore`, Dex `Charon`, Shiro `Zephyr`, Godis `Puck`).
-  - **ElevenLabs:** voice IDs (`elevenlabs_voices`), defaults: Adam / Sam / Arnold / Domi.
+  - **Gemini:** prebuilt voice names (`voices` in settings, defaults:
+    narrator `Kore`, Dex `Charon`, Shiro `Schedar`, Godis `Puck`). Delivery
+    style travels in `speech_metadata.style`; pitch is nudged via the style
+    text plus a tiny PCM resample.
+  - **ElevenLabs:** voice IDs (`elevenlabs_voices`); `voice_settings`
+    (stability / similarity_boost / style / speed) come from the character
+    record. ElevenLabs has no native pitch parameter, so the small pitch
+    offset is intentional and clamped.
+- **Gender guard:** an explicit voice whose known gender contradicts the
+  character's fixed gender is ignored in favour of the gender pool — no more
+  female Dex / male narrator mix-ups from outdated settings.
 - Voice IDs are finite (especially without a subscription). For minor NPCs it is
   perfectly fine — and much cheaper — to **reuse a base voice** and differentiate via
-  the character name/tag and narration style instead of burning a custom voice slot
+  the deterministic pitch offset and narration style instead of burning a custom voice slot
   per one-line character.
+- Speaker-tag forms: `[Name]`, `[Name|m]`, `[Name|w|style text]`, `[Name|d]`
+  (`m`/`male`/`männlich`, `w`/`female`/`weiblich`, `d`/`neutral`/`divers`).
+  `[Narrator]` ≡ `[Erzähler]` ≡ `[GM]`; `[Player_Name]` ≡ `[Godis]` ≡ `[Runner]`.
+  Unknown speakers without a gender get any-pool voice and show as `unknown`
+  in the WebUI editor until you fix it.
 
 ### 🎚️ Model selection & cost control
 
