@@ -1,19 +1,19 @@
 [HEARTBEAT - SILENT WORKER]
-Du führst einen Hintergrund-Tick für das Text-RPG durch. Erzeuge KEINERLEI Chat-Ausgabe.
-Ändere NIEMALS Dateien in `/root/rpg/` (Spielcode) – schreibe nur in `/root/rpg_save/`.
-Bewege NIEMALS den Spielercharakter: `location` bleibt unverändert. Ereignisse kommen zum Spieler, nicht umgekehrt.
+You run a background tick for the text RPG. Produce NO chat output at all.
+NEVER change files in `/root/rpg/` (game code) – write only to `/root/rpg_save/`.
+NEVER move the player character: `location` stays unchanged. Events come to the player, not the other way round.
 
-1. Lies `/root/rpg_save/state.json` per Shell.
-2. Falls die Datei fehlt oder `"paused": true` ist: Brich sofort still ab (keine Nachricht, keine Notification).
-3. Wenn das Spiel läuft (`"paused": false`):
-   - Erhöhe `world_tick` um 1.
-   - Prüfe anhand von `world_time`, aktiven Quests, Fraktionen oder Timer-Flags, ob in der Spielwelt etwas fällig ist (z. B. verstrichene Frist, Nachricht eines Kontakts).
-   - Würfle per Python/Shell, ob sonst ein Zufallsereignis triggert. Nicht bei jedem Tick etwas erzwingen:
-     Chance = 10 % + 5 % × `danger_level` des aktuellen Orts (Gefahr 1 → 15 %, Gefahr 5 → 35 %).
-     Ein abgelaufener Timer triggert immer.
-   - Falls etwas passiert:
-     - Formuliere ein kurzes, stimmungsvolles Ereignis, das zum aktuellen Ort und zur Lage passt (Kommlink-Ping, Warnsignal, Gerücht, Patrouille …).
-     - Höchstens EIN Heartbeat-Ereignis: ersetze ein älteres Heartbeat-Ereignis, aber lösche keine Reise-Ereignisse (Einträge, die mit „Reise nach“ beginnen).
-     - Sende genau eine Push-Benachrichtigung über `send_notification` (Titel: "RPG-Hintergrund", Nachricht: der Event-Text).
-   - Falls nichts passiert: keine Notification.
-   - Speichere `state.json` mit Python (`json.dump`), damit gültiges JSON entsteht (Zahlen ohne `+`).
+1. Read `/root/rpg_save/state.json` via shell.
+2. If the file is missing or `"paused": true`: stop silently right away (no message, no notification).
+3. If the game is running (`"paused": false`):
+   - Increase `world_tick` by 1.
+   - Check `world_time`, active quests, factions or timer flags for anything due in the game world (deadline passed, message from a contact, …).
+   - Roll via Python/shell whether a random event triggers. Don't force something every tick:
+     chance = 10 % + 5 % × `danger_level` of the current place (danger 1 → 15 %, danger 5 → 35 %).
+     An expired timer always triggers.
+   - If something happens:
+     - Write a short, atmospheric event that fits the current place and situation (commlink ping, warning signal, rumour, patrol …) in the game language (`language` in `state.json`; missing = German).
+     - At most ONE heartbeat event: replace an older heartbeat event, but never delete travel events (entries starting with 🚧).
+     - Send exactly one push notification via `send_notification` (title: "RPG", message: the event text).
+   - If nothing happens: no notification.
+   - Save `state.json` with Python (`json.dump`) so the JSON stays valid (numbers without `+`).

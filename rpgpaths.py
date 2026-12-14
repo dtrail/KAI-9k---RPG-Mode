@@ -25,22 +25,32 @@ WEBUI_PORT = int(os.environ.get("RPG_WEBUI_PORT", "8000"))
 WEBUI_URL = os.environ.get("RPG_WEBUI_URL", f"http://127.0.0.1:{WEBUI_PORT}/")
 
 
-def ensure_save_dir(template="neon_ash"):
-    """Create the save dir and copy missing files from a template (never overwrites).
+def _pick(*paths):
+    return next((p for p in paths if os.path.exists(p)), None)
 
-    neon_ash    -> templates/neon_ash/ + the Neon Ash rulebook (rules.md in the repo root)
+
+def ensure_save_dir(template="neon_ash", lang="en", overwrite=False):
+    """Create the save dir and copy the world template in the game language.
+
+    neon_ash    -> templates/neon_ash/state.<lang>.json + log.<lang>.md + rules.<lang>.md (repo root)
     empty_world -> templates/empty_world/ (placeholders for a custom world)
+    Languages without their own template get the English one. Existing files are kept
+    unless overwrite=True (used when the language is chosen before character creation).
     """
     os.makedirs(SAVE_DIR, exist_ok=True)
     tdir = os.path.join(RPG_ROOT, "templates", template)
     if not os.path.isdir(tdir):
         tdir = TEMPLATE_DIR
-    sources = {name: os.path.join(tdir, name) for name in ("state.json", "rules.md", "log.md")}
-    if not os.path.exists(sources["rules.md"]):
-        sources["rules.md"] = os.path.join(RPG_ROOT, "rules.md")
+    lang = lang or "en"
+    sources = {}
+    for name, stem, ext in (("state.json", "state", "json"), ("log.md", "log", "md")):
+        sources[name] = _pick(os.path.join(tdir, f"{stem}.{lang}.{ext}"), os.path.join(tdir, f"{stem}.en.{ext}"),
+                              os.path.join(tdir, name))
+    sources["rules.md"] = _pick(os.path.join(tdir, f"rules.{lang}.md"), os.path.join(tdir, "rules.md"),
+                                os.path.join(RPG_ROOT, f"rules.{lang}.md"), os.path.join(RPG_ROOT, "rules.en.md"))
     for name, src in sources.items():
         dst = os.path.join(SAVE_DIR, name)
-        if not os.path.exists(dst) and os.path.exists(src):
+        if src and (overwrite or not os.path.exists(dst)):
             shutil.copyfile(src, dst)
 
 

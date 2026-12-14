@@ -15,8 +15,11 @@ Usage (the GM copies stdout verbatim into its answer):
                                 (Kai interactive mode shows only kai-ui).
 --alert                         extra alert, "title|message|severity"
                                 (severity: info, success, warning, error). Repeatable.
---tab                           tab to open: aktion, charakter, inventar,
-                                quests, karte, audio.
+--tab                           tab to open: action, character, inventory,
+                                quests, map, settings (German names work too).
+--create                        language picker (new game) or character-creation form.
+
+All player-facing text comes from lang/<code>.json via i18n.t() in the game language.
 --check                         print a short validation report instead of the HUD.
 
 Both save layouts are supported: the Neon Ash layout ({"player": {...},
@@ -32,17 +35,23 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402
+import i18n  # noqa: E402
 import mapview  # noqa: E402
 import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-TAB_KEYS = ["aktion", "charakter", "inventar", "quests", "karte", "settings"]
-TAB_ALIASES = {"audio": "settings", "tts": "settings", "einstellungen": "settings"}
-SLOT_LABELS = {
-    "head": "Kopf", "body": "Körper/Torso", "torso": "Körper/Torso", "hands": "Hände/Waffe",
-    "hands_weapon": "Hände/Waffe", "weapon": "Waffe", "deck": "Cyberdeck-Slot", "cyberdeck": "Cyberdeck-Slot",
-}
+TAB_KEYS = ["action", "character", "inventory", "quests", "map", "settings"]
+TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "inventory", "karte": "map",
+               "audio": "settings", "tts": "settings", "einstellungen": "settings"}
+SLOT_KEYS = {"head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
+             "hands_weapon": "slot_hands", "weapon": "slot_weapon", "deck": "slot_deck", "cyberdeck": "slot_deck"}
+NARRATOR_TAGS = ("narrator", "erzähler", "erzaehler", "gm", "spielleiter", "narrador", "narrateur", "narratore")
+t = i18n.t
+
+
+def slot_label(slot):
+    return t(SLOT_KEYS[slot]) if slot in SLOT_KEYS else slot
 DEFAULT_SLOTS = ["head", "body", "hands", "deck"]
 # Extra stats important enough for the status bar (shown there, not repeated in "Weitere Stats").
 BADGE_EXTRAS = {"humanity", "menschlichkeit", "heat", "fahndung", "ram", "stamina", "ausdauer", "luck", "glueck", "glück"}
@@ -164,7 +173,7 @@ def badge(value, color="secondary"):
 
 def fmt(v):
     if isinstance(v, bool):
-        return "ja" if v else "nein"
+        return t("yes") if v else t("no")
     if isinstance(v, float):
         return f"{v:g}"
     if isinstance(v, dict):
@@ -239,7 +248,7 @@ def request_visuals(items):
     if not items or not images_wanted():
         return {}, None
     if not webui_running():
-        return {}, "Bilder übersprungen: WebUI läuft nicht (Button 'WebUI starten' im Audio-Tab)."
+        return {}, t("img_no_webui")
     import urllib.error
     import urllib.request
     req = urllib.request.Request(f"{rpgpaths.WEBUI_URL}api/visuals", data=json.dumps({"items": items}).encode(),
@@ -252,9 +261,9 @@ def request_visuals(items):
             detail = json.loads(e.read()).get("detail")
         except ValueError:
             detail = f"HTTP {e.code}"
-        return {}, f"Bilder übersprungen: {detail}"
+        return {}, t("img_skipped", detail=detail)
     except (OSError, ValueError) as e:
-        return {}, f"Bilder übersprungen: {e}"
+        return {}, t("img_skipped", detail=e)
 
 
 def location_item(st):
@@ -297,11 +306,11 @@ def status_card(v):
         sp = lambda loc: _num((armor.get(loc) or {}).get("sp", 0)) if isinstance(armor.get(loc), dict) else 0
         badges.append(badge(f"SP {sp('head'):g}/{sp('body'):g}"))
     if v["luck"] is not None:
-        badges.append(badge(f"Glück {fmt(v['luck'])}", "primary"))
+        badges.append(badge(t("badge_luck", v=fmt(v["luck"])), "primary"))
     if v["humanity"] is not None:
-        badges.append(badge(f"Menschl. {v['humanity']}", "error" if _num(v["humanity"]) < 20 else "secondary"))
+        badges.append(badge(t("badge_humanity", v=v["humanity"]), "error" if _num(v["humanity"]) < 20 else "secondary"))
     if v["essence"] is not None:
-        badges.append(badge(f"Essenz {fmt(v['essence'])}"))
+        badges.append(badge(t("badge_essence", v=fmt(v["essence"]))))
     if v["credits"] is not None:
         badges.append(badge(f"{v['credits']} Cr"))
     if v["ip"] is not None:
@@ -311,17 +320,17 @@ def status_card(v):
     if v["edge"] is not None:
         badges.append(badge(f"Edge {v['edge']}/{v['max_edge']}" if v["max_edge"] is not None else f"Edge {v['edge']}", "primary"))
     if not isinstance(armor, dict) and armor and _num(armor) > 0:
-        badges.append(badge(f"Rüst {armor}"))
+        badges.append(badge(t("badge_armor", v=armor)))
     for k, val in v["extras"].items():
         if k.lower() in BADGE_EXTRAS:
             badges.append(badge(f"{k.capitalize()} {fmt(val)}"))
     if v["paused"]:
-        badges.append(badge("PAUSIERT", "error"))
+        badges.append(badge(t("badge_paused"), "error"))
     who = v["name"] + (f" „{v['handle']}“" if v["handle"] and v["handle"] != v["name"] else "")
     role = v["archetype"] + (f" {v['role_rank']}" if v["role_rank"] else "") if v["archetype"] else None
     line = " • ".join(str(x) for x in (
         f"{who} ({role})" if role else who,
-        v["location"], v["time"] or (f"Tick {v['tick']}" if v["tick"] is not None else None),
+        v["location"], v["time"] or (t("tick", n=v["tick"]) if v["tick"] is not None else None),
     ) if x)
     return {"type": "card", "children": [
         {"type": "row", "children": badges},
@@ -337,7 +346,7 @@ def vn_blocks(narration, v, urls):
     for tag, body in scene_tags.parse_segments(narration):
         parts = tag.split("|")
         name = parts[0].strip()
-        if name.lower() in ("narrator", "erzähler", "erzaehler", "gm", "spielleiter"):
+        if name.lower() in NARRATOR_TAGS:
             out.append(text(body, "body"))
             continue
         key = subject_key(name)
@@ -364,7 +373,7 @@ def scene_visual_items(st, v, narration):
     for tag, _ in scene_tags.parse_segments(narration or ""):
         parts = tag.split("|")
         name = parts[0].strip()
-        if name.lower() in ("narrator", "erzähler", "erzaehler", "gm", "spielleiter") or subject_key(name) in seen:
+        if name.lower() in NARRATOR_TAGS or subject_key(name) in seen:
             continue
         seen.add(subject_key(name))
         items.append(portrait_item(name, parts, st.get("player") if subject_key(name) == subject_key(v["name"]) else None))
@@ -376,7 +385,7 @@ def tab_action(v, scene, actions, narration, interactive, image=None, urls=None)
     ch = []
     backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
     if backdrop:
-        ch.append({"type": "image", "url": backdrop, "alt": v["location"] or "Ort", "aspectRatio": 1.5})
+        ch.append({"type": "image", "url": backdrop, "alt": v["location"] or t("place"), "aspectRatio": 1.5})
     if image:
         ch.append(image)
     if interactive and narration:
@@ -391,11 +400,11 @@ def tab_action(v, scene, actions, narration, interactive, image=None, urls=None)
         row.append(button(label, event, variant, data=a.get("data")))
     if row:
         ch.append({"type": "column", "children": row})
-    ch.append({"type": "text_input", "id": "free_action", "label": "Freie Aktion",
-               "placeholder": f"Was tut {v['name']}?"})
+    ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
+               "placeholder": t("free_action_hint", name=v["name"])})
     ch.append({"type": "row", "children": [
-        button("Ausführen", "free_action", "filled", collect=["free_action"]),
-        button("Spiel fortsetzen" if v["paused"] else "Spiel pausieren", "toggle_pause", "text"),
+        button(t("do_it"), "free_action", "filled", collect=["free_action"]),
+        button(t("resume") if v["paused"] else t("pause"), "toggle_pause", "text"),
     ]})
     return ch
 
@@ -408,50 +417,51 @@ def _skill_table():
 def tab_character(v):
     ch = []
     if v["stats"]:
-        ch.append({"type": "table", "headers": ["Attribut", "Wert"],
+        ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")],
                    "rows": [[k, str(x) if v["red"] else signed(x)] for k, x in v["stats"].items()]})
-    ch.append(text("Skills", "title"))
+    ch.append(text(t("skills"), "title"))
     if v["red"] and v["skills"]:
+        import engine
         table = _skill_table()
         rows = []
         for k, x in sorted(v["skills"].items(), key=lambda kv: -_num(kv[1])):
-            stat = (table.get(k) or {}).get("stat")
+            stat = engine.resolve_skill(k, table)[1].get("stat")
             base = _num(v["stats"].get(stat)) if stat else 0
             rows.append([k, str(x), f"{stat} → {int(base + _num(x))}" if stat else "–"])
-        ch.append({"type": "table", "headers": ["Skill", "Stufe", "Probe (+1W10)"], "rows": rows})
+        ch.append({"type": "table", "headers": [t("h_skill"), t("h_level"), t("h_roll")], "rows": rows})
     else:
         ch.append({"type": "list", "items": [text(f"{k}: {signed(x)}") for k, x in v["skills"].items()]
-                   or [text("Keine Skills gelernt")]})
+                   or [text(t("no_skills"))]})
     if v["humanity"] is not None:
-        ch.append(text(f"Menschlichkeit {v['humanity']}/{v['max_humanity'] or '?'} • effektiver EMP "
-                       f"{int(_num(v['humanity']) // 10)}", "caption",
+        ch.append(text(t("humanity_line", cur=v["humanity"], max=v["max_humanity"] or "?",
+                         emp=int(_num(v["humanity"]) // 10)), "caption",
                        color="error" if _num(v["humanity"]) < 20 else "secondary"))
     if v["conditions"]:
-        ch.append(text("Zustände: " + fmt(v["conditions"]), "caption", color="error"))
+        ch.append(text(t("conditions", list=fmt(v["conditions"])), "caption", color="error"))
     extra_rows = []
     for k, val in v["extras"].items():
         if k.lower() in BADGE_EXTRAS:
             continue
         if isinstance(val, dict):
             ch.append(text(k.replace("_", " ").title(), "title"))
-            ch.append({"type": "table", "headers": ["Stat", "Wert"],
+            ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")],
                        "rows": [[kk, fmt(vv)] for kk, vv in val.items()]})
         else:
             extra_rows.append([k.replace("_", " "), fmt(val)])
     if extra_rows:
-        ch.append(text("Weitere Stats", "title"))
-        ch.append({"type": "table", "headers": ["Stat", "Wert"], "rows": extra_rows})
+        ch.append(text(t("more_stats"), "title"))
+        ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")], "rows": extra_rows})
     points, label, need = (v["ip"], "IP", 20) if v["ip"] is not None else (v["xp"], "XP", 3)
     if points is not None and _num(points) >= need:
-        ch.append(button(f"{label} investieren ({points} {label})", "open_levelup", "tonal"))
+        ch.append(button(t("invest", label=label, points=points), "open_levelup", "tonal"))
     elif points is not None:
-        ch.append(text(f"{label}: {points} (nächstes Upgrade ab {need} {label})", "caption", color="secondary"))
+        ch.append(text(t("next_upgrade", label=label, points=points, need=need), "caption", color="secondary"))
     return ch
 
 
 def item_card(item):
     if isinstance(item, dict):
-        name = item.get("name", "Item")
+        name = item.get("name", t("item"))
         itype = item.get("type", "gear")
         effect = item.get("effect") or item.get("bonus") or item.get("desc") or ""
         price = item.get("value", item.get("price"))
@@ -463,52 +473,52 @@ def item_card(item):
         name, desc = str(item).split(" (")[0], str(item)
         itype, slot = ("consumable" if "stim" in str(item).lower() else "gear"), None
     if itype == "consumable":
-        main = button("Nutzen", "use_item", "filled", data={"item": name})
+        main = button(t("use"), "use_item", "filled", data={"item": name})
     elif slot:
-        main = button("Ausrüsten", "equip_item", "tonal", data={"item": name})
+        main = button(t("equip"), "equip_item", "tonal", data={"item": name})
     else:
-        main = button("Aktion", "action_with_item", "outlined", data={"item": name})
-    copy = {"type": "button", "label": "Kopieren", "variant": "text",
-            "action": {"type": "copy_to_clipboard", "text": f"Nutze {name}: "}}
+        main = button(t("item_action"), "action_with_item", "outlined", data={"item": name})
+    copy = {"type": "button", "label": t("copy"), "variant": "text",
+            "action": {"type": "copy_to_clipboard", "text": t("copy_text", name=name)}}
     return {"type": "card", "children": [text(desc, "body"), {"type": "row", "children": [main, copy]}]}
 
 
 def tab_inventory(v):
     eq = v["equipped"]
     slots = list(dict.fromkeys((DEFAULT_SLOTS if "body" in eq or not eq else []) + list(eq)))
-    lines = [text(f"{SLOT_LABELS.get(s, s)}: {fmt(eq[s]) if eq.get(s) else '[Leer]'}") for s in slots]
-    ch = [text("Ausgerüstete Slots", "title"), {"type": "list", "items": lines}, {"type": "divider"},
-          text("Rucksack & Vorräte", "title")]
+    lines = [text(f"{slot_label(s)}: {fmt(eq[s]) if eq.get(s) else t('empty_slot')}") for s in slots]
+    ch = [text(t("equipped_slots"), "title"), {"type": "list", "items": lines}, {"type": "divider"},
+          text(t("backpack"), "title")]
     if not v["inventory"]:
-        ch.append(text("Rucksack ist leer.", "caption", color="secondary"))
+        ch.append(text(t("backpack_empty"), "caption", color="secondary"))
     ch.extend(item_card(it) for it in v["inventory"])
     ch.append({"type": "divider"})
     if v["essence"] is not None:
-        ess = f" (Essenz {fmt(v['essence'])}" + (f" / {fmt(v['max_essence'])})" if v["max_essence"] else ")")
+        ess = t("essence_paren", v=fmt(v["essence"]) + (f" / {fmt(v['max_essence'])}" if v["max_essence"] else ""))
     elif v["humanity"] is not None:
-        ess = f" (Menschlichkeit {v['humanity']})"
+        ess = t("humanity_paren", v=v["humanity"])
     else:
         ess = ""
-    ch.append(text(f"Cyberware{ess}", "title"))
+    ch.append(text(t("cyberware") + ess, "title"))
     cyber = []
     for c in v["cyberware"]:
         if isinstance(c, dict):
-            cost = f"-{c['essence_cost']} Essenz" if "essence_cost" in c else f"-{c.get('humanity_cost', 0)} Menschl."
+            cost = t("essence_cost", v=c["essence_cost"]) if "essence_cost" in c else t("humanity_cost", v=c.get("humanity_cost", 0))
             cyber.append(text(f"{c.get('name')} ({cost} | {c.get('effect', '')})"))
         else:
             cyber.append(text(str(c)))
-    ch.append({"type": "list", "items": cyber or [text("Keine Cyberware implantiert")]})
+    ch.append({"type": "list", "items": cyber or [text(t("no_cyberware"))]})
     if isinstance(v["armor"], dict):
-        rows = [[SLOT_LABELS.get(loc, loc), a.get("name", "?"), f"{a.get('sp', 0)}/{a.get('max_sp', a.get('sp', 0))}"]
+        rows = [[slot_label(loc), a.get("name", "?"), f"{a.get('sp', 0)}/{a.get('max_sp', a.get('sp', 0))}"]
                 for loc, a in v["armor"].items() if isinstance(a, dict)]
         if rows:
-            ch.append(text("Panzerung (SP)", "title"))
-            ch.append({"type": "table", "headers": ["Ort", "Rüstung", "SP"], "rows": rows})
+            ch.append(text(t("armor_title"), "title"))
+            ch.append({"type": "table", "headers": [t("h_location"), t("h_armor"), "SP"], "rows": rows})
     if v["programs"]:
-        ch.append(text("Programme (Cyberdeck)", "title"))
+        ch.append(text(t("programs"), "title"))
         ch.append({"type": "list", "items": [text(fmt(x)) for x in v["programs"]]})
     if v["vehicles"]:
-        ch.append(text("Fahrzeuge: " + fmt(v["vehicles"]), "caption"))
+        ch.append(text(t("vehicles", list=fmt(v["vehicles"])), "caption"))
     return ch
 
 
@@ -518,19 +528,19 @@ def tab_quests(v):
         status = str(q.get("status", "")).lower()
         sev = "success" if status in ("completed", "done", "erledigt") else "warning" if status == "failed" else "info"
         ch.append(alert(q.get("notes") or q.get("desc") or q.get("target") or "",
-                        q.get("title") or q.get("name") or "Auftrag", sev))
+                        q.get("title") or q.get("name") or t("quest"), sev))
     if not v["quests"]:
-        ch.append(text("Keine aktiven Aufträge.", "body"))
+        ch.append(text(t("no_quests"), "body"))
     for job in v["jobs"]:
-        title = job.get("title", "Job") if isinstance(job, dict) else str(job)
+        title = job.get("title", t("quest")) if isinstance(job, dict) else str(job)
         ch.append({"type": "card", "children": [
             text(title, "body", bold=True),
             text(job.get("notes", "") if isinstance(job, dict) else "", "caption"),
-            button("Annehmen", "accept_job", "tonal", data={"job": title})]})
+            button(t("accept"), "accept_job", "tonal", data={"job": title})]})
     fac = " • ".join(f"{k.replace('_', ' ')} ({signed(x)})" for k, x in v["factions"].items())
-    info = [f"Gefahr: {v['danger']}/5" if v["danger"] is not None and "/" not in str(v["danger"])
-            else f"Gefahr: {v['danger']}" if v["danger"] else None,
-            f"Fraktionen: {fac}" if fac else None]
+    info = [t("danger", v=f"{v['danger']}/5") if v["danger"] is not None and "/" not in str(v["danger"])
+            else t("danger", v=v["danger"]) if v["danger"] else None,
+            t("factions", v=fac) if fac else None]
     if any(info):
         ch.append(text(" • ".join(x for x in info if x), "caption", color="secondary"))
     return ch
@@ -539,14 +549,14 @@ def tab_quests(v):
 def tab_map(v):
     st = v["state"]
     cost = 1 if v["vehicles"] else 2
-    ch = [text(f"Standort: {v['location'] or '?'}", "title")]
+    ch = [text(t("location", v=v["location"] or "?"), "title")]
     if v["location_notes"]:
         ch.append(text(v["location_notes"], "body"))
     if mapview.has_map(st):
         nodes, edges, here = mapview.map_data(st)
         if webui_running():
             ch.append({"type": "image", "url": f"{rpgpaths.WEBUI_URL}map.svg?v={mapview.version(st)}",
-                       "alt": "Karte (Fog of War)", "height": 300, "aspectRatio": mapview.W / mapview.H})
+                       "alt": t("map_alt"), "height": 300, "aspectRatio": mapview.W / mapview.H})
         else:
             cells, _ = mapview.grid(st)
             ch.append({"type": "table", "headers": [chr(65 + i) for i in range(mapview.GRID_COLS)], "rows": cells})
@@ -564,22 +574,22 @@ def tab_map(v):
                 legs = len(path) - 1
                 targets.append((legs * cost + (max(1, cost // 2) if between else 0), legs, n))
         targets.sort(key=lambda t: (t[0], t[2]["name"]))
-        ch.append(text(f"Reisen ({'Fahrzeug' if cost == 1 else 'zu Fuß'}, {cost} Tick{'s' if cost > 1 else ''} pro Etappe). "
-                       f"Unterwegs kann etwas passieren – Glück hilft.", "caption"))
+        mode = t("by_vehicle") if cost == 1 else t("on_foot")
+        ch.append(text(t("travel_info", mode=mode, cost=cost), "caption"))
         if targets:
             ch.append({"type": "column", "children": [
-                button(f"{n['name']} · {t} Ticks" + (f" · {legs} Etappen" if legs > 1 else ""), "travel",
-                       "outlined", data={"to": n["id"]}) for t, legs, n in targets]})
+                button(t("travel_button", name=n["name"], ticks=ticks) + (t("travel_legs", legs=legs) if legs > 1 else ""),
+                       "travel", "outlined", data={"to": n["id"]}) for ticks, legs, n in targets]})
         else:
-            ch.append(text("Von hier führt kein bekannter Weg weiter.", "caption", color="secondary"))
+            ch.append(text(t("no_route"), "caption", color="secondary"))
         return ch
-    ch.append(text(f"Reise kostet {cost} Tick{'s' if cost > 1 else ''} ({'Fahrzeug' if cost == 1 else 'zu Fuß'}).", "caption"))
+    ch.append(text(t("travel_cost", cost=cost, mode=t("by_vehicle") if cost == 1 else t("on_foot")), "caption"))
     if v["sectors"]:
         ch.append({"type": "column", "children": [
             button(s, "travel", "filled" if s == v["location"] else "outlined", data={"to": s}, enabled=s != v["location"])
             for s in v["sectors"]]})
-    ch.append({"type": "text_input", "id": "travel_to", "placeholder": "Ziel (z. B. Sektor 4)"})
-    ch.append(button("Reisen", "travel", "tonal", collect=["travel_to"]))
+    ch.append({"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")})
+    ch.append(button(t("travel"), "travel", "tonal", collect=["travel_to"]))
     return ch
 
 
@@ -592,20 +602,26 @@ def tab_audio():
     """⚙️ Settings: WebUI status + open/start buttons. All settings live in the WebUI."""
     sett = rpgpaths.load_json(rpgpaths.SETTINGS_PATH, {}) or {}
     running = webui_running()
+    lang = i18n.current() or i18n.DEFAULT
+    onoff = lambda x: t("on") if x else t("off")  # noqa: E731
     return [
-        alert(f"WebUI läuft auf {rpgpaths.WEBUI_URL}" if running else
-              "WebUI ist nicht gestartet. Starte sie mit dem Button oder: bash /root/rpg/start_webui.sh",
-              "WebUI " + ("online" if running else "offline"), "success" if running else "warning"),
-        text(f"🔊 Vertonung: {'an' if sett.get('audio_enabled') else 'aus'} • Engine: {sett.get('tts_engine', 'gemini')}", "caption"),
-        text(f"🖼️ Bilder: {'an' if sett.get('images_enabled') else 'aus'}"
-             + (f" • Engine: {sett.get('image_engine', 'pollinations')}" if sett.get('images_enabled') else ""), "caption"),
+        alert(t("webui_running", url=rpgpaths.WEBUI_URL) if running else t("webui_stopped"),
+              t("webui_title", state="online" if running else "offline"), "success" if running else "warning"),
+        text(t("voice_status", state=onoff(sett.get("audio_enabled")), engine=sett.get("tts_engine", "gemini")), "caption"),
+        text(t("image_status", state=onoff(sett.get("images_enabled")))
+             + (t("engine_suffix", engine=sett.get("image_engine", "pollinations")) if sett.get("images_enabled") else ""),
+             "caption"),
         {"type": "row", "children": [
-            {"type": "button", "label": "WebUI öffnen", "variant": "filled",
+            {"type": "button", "label": t("open_webui"), "variant": "filled",
              "action": {"type": "open_url", "url": rpgpaths.WEBUI_URL}},
-            button("WebUI starten", "start_webui", "outlined", enabled=not running),
+            button(t("start_webui"), "start_webui", "outlined", enabled=not running),
         ]},
-        text("In der WebUI stellst du Stimmen, Modelle, Bilder und API-Keys ein. Sie prüft alle 3 Sekunden "
-             "auf eine neue Szene und vertont sie automatisch.", "caption"),
+        text(t("webui_hint"), "caption"),
+        {"type": "divider"},
+        text(t("language_line", name=i18n.name(lang)), "body"),
+        text(t("change_language"), "caption"),
+        {"type": "row", "children": [button(n, "set_language", "outlined", data={"lang": c})
+                                     for c, n in i18n.available().items() if c != lang]},
     ]
 
 
@@ -628,16 +644,16 @@ def write_latest_scene(narration, v):
 def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, interactive=False, image=None, urls=None):
     v = view(st)
     tabs = [
-        ("⚡ Aktion", tab_action(v, scene, actions or [], narration, interactive, image, urls)),
-        ("🧬 Charakter", tab_character(v)),
-        ("🎒 Inventar", tab_inventory(v)),
-        ("📜 Quests", tab_quests(v)),
-        ("🗺️ Karte", tab_map(v)),
-        ("⚙️ Settings", tab_audio()),
+        (t("tab_action"), tab_action(v, scene, actions or [], narration, interactive, image, urls)),
+        (t("tab_character"), tab_character(v)),
+        (t("tab_inventory"), tab_inventory(v)),
+        (t("tab_quests"), tab_quests(v)),
+        (t("tab_map"), tab_map(v)),
+        (t("tab_settings"), tab_audio()),
     ]
     root = [status_card(v)]
     for ev in v["pending_events"]:
-        root.append(alert(fmt(ev), "Hintergrund-Ereignis", "warning"))
+        root.append(alert(fmt(ev), t("bg_event"), "warning"))
     root.extend(alerts)
     tabs_node = {"type": "tabs", "tabs": [{"label": l, "children": c} for l, c in tabs],
                  "selectedIndex": _tab_index(tab)}
@@ -674,25 +690,24 @@ def main(argv=None):
     try:
         guard_findings = guard.check()
     except Exception as e:  # the guard must never break the HUD
-        guard_findings = [f"Guard-Fehler: {e}"]
+        guard_findings = [f"guard error: {e}"]
 
     try:
         st, save_msgs = savecheck.check()
     except Exception as e:  # the save guard must never break the HUD either
-        st, save_msgs = rpgpaths.load_json(rpgpaths.STATE_PATH), [f"Spielstand-Prüfung fehlgeschlagen: {e}"]
+        st, save_msgs = rpgpaths.load_json(rpgpaths.STATE_PATH), [t("save_check_failed", err=e)]
     try:
         actions = json.loads(a.actions) if a.actions.strip() else []
         if not isinstance(actions, list):
-            raise ValueError("--actions muss eine JSON-Liste sein")
+            raise ValueError("--actions must be a JSON list")
     except ValueError as e:
-        print(f"FEHLER in --actions: {e}", file=sys.stderr)
+        print(f"ERROR in --actions: {e}", file=sys.stderr)
         actions = []
 
     alerts = [parse_alert(x) for x in a.alert]
-    alerts += [alert(m, "Spielstand-Wächter", "warning") for m in save_msgs]
+    alerts += [alert(m, t("save_guard"), "warning") for m in save_msgs]
     if not isinstance(st, dict):
-        alerts.append(alert(f"Kein lesbarer Spielstand in {rpgpaths.STATE_PATH}. GM: "
-                            f"`python3 {rpgpaths.RPG_ROOT}/engine.py init` ausführen.", "Spielstand fehlt", "error"))
+        alerts.append(alert(t("no_save", path=rpgpaths.STATE_PATH, root=rpgpaths.RPG_ROOT), t("no_save_title"), "error"))
         return emit(fallback_hud(alerts, a.scene), a.check)
 
     narration = a.narration
@@ -703,8 +718,7 @@ def main(argv=None):
         if narration:
             write_latest_scene(narration, view(st))
     except Exception as e:  # missing scene file etc.: show it, keep the HUD
-        alerts.append(alert(f"Szene konnte nicht gelesen/gespeichert werden: {type(e).__name__}: {e}",
-                            "Szene", "warning"))
+        alerts.append(alert(t("scene_error", err=f"{type(e).__name__}: {e}"), t("scene"), "warning"))
 
     urls, image, image_err = {}, None, None
     try:
@@ -716,28 +730,29 @@ def main(argv=None):
         if a.image.strip() and urls.get(a.image.strip()[:600]):
             image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
     except Exception as e:  # pictures are optional: never let them break the HUD
-        image_err = f"Bilder übersprungen: {type(e).__name__}: {e}"
+        image_err = t("img_skipped", detail=f"{type(e).__name__}: {e}")
     if image_err and (a.image.strip() or a.interactive):
-        alerts.append(alert(image_err, "Bilder", "info"))
+        alerts.append(alert(image_err, t("pictures"), "info"))
     if guard_findings:
-        alerts.append(alert("Der Spielcode wurde während des Spiels verändert und automatisch "
-                            "wiederhergestellt: " + "; ".join(guard_findings),
-                            "Code-Schutz", "error"))
+        alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
     try:
         hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image, urls)
     except Exception as e:  # an odd save must never cost the player the HUD
-        alerts.append(alert(f"HUD-Fehler ({type(e).__name__}: {e}). Notfall-HUD angezeigt.", "HUD", "error"))
+        alerts.append(alert(t("hud_error", err=f"{type(e).__name__}: {e}"), t("hud"), "error"))
         hud = fallback_hud(alerts, a.scene, actions)
     return emit(hud, a.check)
 
 
-STAT_LABELS = {
-    "INT": "Intelligenz – Wissen, Wahrnehmung, Netz", "REF": "Reflexe – Schusswaffen, Fahren, Initiative",
-    "DEX": "Geschick – Nahkampf, Ausweichen, Schleichen", "TECH": "Technik – Reparieren, Medizin, Hardware",
-    "COOL": "Coolness – Überreden, Einschüchtern, Nerven", "WILL": "Willenskraft – Durchhalten, Konzentration",
-    "LUCK": "Glück – Punkte für knappe Würfe", "MOVE": "Bewegung – Tempo",
-    "BODY": "Konstitution – Trefferpunkte, Kraft", "EMP": "Empathie – Menschenkenntnis, Menschlichkeit",
-}
+def language_picker():
+    """First screen of a new game: bilingual, so everyone can read it."""
+    ch = [text("🌐 " + t("lang_title", "en") + " · " + t("lang_title", "de"), "headline"),
+          text(t("lang_hint", "en") + "\n" + t("lang_hint", "de"), "caption"),
+          {"type": "column", "children": [button(n, "set_language", "filled" if c == "en" else "tonal", data={"lang": c})
+                                          for c, n in i18n.available().items()]},
+          {"type": "divider"},
+          {"type": "text_input", "id": "lang_other", "label": t("lang_other", "en")},
+          button(t("lang_other_button", "en"), "set_language", "outlined", collect=["lang_other"])]
+    return {"type": "column", "children": ch}
 
 
 def creation_form():
@@ -745,38 +760,37 @@ def creation_form():
     The answer goes to `engine.py create "<Responded with: …>"`."""
     sys.path.insert(0, rpgpaths.RPG_ROOT)
     import engine
+    st = rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {}
+    if not st.get("language") and not st.get("character_created"):
+        return language_picker()
     draft = rpgpaths.load_json(engine.DRAFT_PATH, {}) or {}
     val = draft.get("values", {})
     roles = engine.load_roles()
-    role_opts = [f"{r} – {d['desc']}" for r, d in roles.items()]
+    role_opts = [f"{r} – {engine.loc(d['desc'])}" for r, d in roles.items()]
     sel_role = next((o for o in role_opts if o.startswith(val.get("cc_role", "").split(" – ")[0] + " – ")), role_opts[0])
-    ch = [text("Neuer Charakter", "headline")]
+    genders = [t("male"), t("female")]
+    ch = [text(t("new_character"), "headline")]
     if draft.get("errors"):
-        ch.append(alert(" ".join(draft["errors"]), "Bitte korrigieren", "error"))
+        ch.append(alert(" ".join(draft["errors"]), t("fix_errors"), "error"))
     ids = ["cc_name", "cc_handle", "cc_gender", "cc_role"] + ["cc_" + k for k in engine.STAT_KEYS] + ["cc_look"]
     ch.append({"type": "card", "children": [
-        {"type": "text_input", "id": "cc_name", "label": "Name", "value": val.get("cc_name", "")},
-        {"type": "text_input", "id": "cc_handle", "label": "Straßenname (Handle)", "value": val.get("cc_handle", "")},
-        {"type": "radio_group", "id": "cc_gender", "label": "Geschlecht", "options": ["männlich", "weiblich"],
-         "selected": val.get("cc_gender") if val.get("cc_gender") in ("männlich", "weiblich") else "männlich"},
-        {"type": "select", "id": "cc_role", "label": "Rolle (bestimmt Start-Skills und Ausrüstung)",
-         "options": role_opts, "selected": sel_role},
+        {"type": "text_input", "id": "cc_name", "label": t("f_name"), "value": val.get("cc_name", "")},
+        {"type": "text_input", "id": "cc_handle", "label": t("f_handle"), "value": val.get("cc_handle", "")},
+        {"type": "radio_group", "id": "cc_gender", "label": t("f_gender"), "options": genders,
+         "selected": val.get("cc_gender") if val.get("cc_gender") in genders else genders[0]},
+        {"type": "select", "id": "cc_role", "label": t("f_role"), "options": role_opts, "selected": sel_role},
     ]})
-    sliders = [text("Attribute", "title"),
-               alert(f"Jedes Attribut 2–8, zusammen {engine.STAT_POINTS} Punkte. Die Regler rechnen nicht mit: "
-                     f"Geht die Summe nicht auf, wird sie beim Erstellen automatisch anteilig auf "
-                     f"{engine.STAT_POINTS} angepasst. Deine Schwerpunkte bleiben erhalten "
-                     f"(alles auf 8 ergibt überall 6).", "Punkte", "info")]
+    sliders = [text(t("stats_title"), "title"),
+               alert(t("stats_hint", total=engine.STAT_POINTS), t("stats_points"), "info")]
     for k in engine.STAT_KEYS:
-        sliders.append({"type": "slider", "id": "cc_" + k, "label": f"{k} · {STAT_LABELS[k]}",
+        sliders.append({"type": "slider", "id": "cc_" + k, "label": f"{k} · {t('stat_' + k)}",
                         "min": 2, "max": 8, "step": 1, "value": _num(val.get("cc_" + k, 6)) or 6})
     ch.append({"type": "card", "children": sliders})
     ch.append({"type": "card", "children": [
-        {"type": "text_input", "id": "cc_look", "label": "Aussehen (für das Porträt, gern auf Englisch)",
-         "placeholder": "z. B. young woman, silver undercut, red leather jacket", "value": val.get("cc_look", ""),
-         "multiline": True},
+        {"type": "text_input", "id": "cc_look", "label": t("f_look"), "placeholder": t("f_look_hint"),
+         "value": val.get("cc_look", ""), "multiline": True},
     ]})
-    ch.append(button("Charakter erstellen", "create_character", "filled", collect=ids))
+    ch.append(button(t("create"), "create_character", "filled", collect=ids))
     return {"type": "column", "children": ch}
 
 
@@ -788,8 +802,8 @@ def fallback_hud(alerts, scene="", actions=None):
     btns = [button(x.get("label", "?"), x.get("event", "action"), "filled") for x in (actions or []) if isinstance(x, dict)]
     if btns:
         ch.append({"type": "column", "children": btns})
-    ch.append({"type": "text_input", "id": "free_action", "label": "Freie Aktion"})
-    ch.append(button("Ausführen", "free_action", "filled", collect=["free_action"]))
+    ch.append({"type": "text_input", "id": "free_action", "label": t("free_action")})
+    ch.append(button(t("do_it"), "free_action", "filled", collect=["free_action"]))
     return {"type": "column", "children": ch}
 
 

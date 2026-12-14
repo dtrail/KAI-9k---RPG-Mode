@@ -1,5 +1,7 @@
 # Kai 9000 Text-RPG Engine ("Neon Ash" & World Generator)
 
+> 🌐 **New: English and German built in, any other language on demand.** The game asks for your language first; HUD, forms, WebUI, rulebook and voices follow it. Internal prompts are English now: **paste the new [`prompts/soul.txt`](prompts/soul.txt) and [`prompts/heartbeat.md`](prompts/heartbeat.md) into Kai again.**
+>
 > 🛠️ **Big update (Dec 2026):** HUD and voices are fixed. New: a Cyberpunk-RED-style rulebook, a fog-of-war map, free voice options, portraits and backdrops, and a visual-novel view. Real-device testing in Kai is in progress, so please report anything odd as an issue.
 
 
@@ -36,7 +38,7 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 
 ## 🌍 Rules: Neon Ash (Cyberpunk-RED-style) & Custom Worlds
 
-- **Default setting: "Neon Ash"**, a gritty cyberpunk city with its own rulebook ([`rules.md`](rules.md)) based on the mechanics of *Cyberpunk RED* (written in our own words, not official material):
+- **Default setting: "Neon Ash"**, a gritty cyberpunk city with its own rulebook ([`rules.en.md`](rules.en.md) · [`rules.de.md`](rules.de.md)) based on the mechanics of *Cyberpunk RED* (written in our own words, not official material):
   - **1d10 + STAT + skill vs. DV** (9 easy … 29 superhuman). A 10 explodes (+1d10), a 1 fumbles (−1d10).
   - **10 stats** (INT, REF, DEX, TECH, COOL, WILL, LUCK, MOVE, BODY, EMP) and ~50 skills ([`data/skills.json`](data/skills.json)).
   - **HP, wounds and death saves**, **armor SP with ablation**, critical injuries, head shots.
@@ -48,15 +50,23 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 
 ### 🧑‍🎤 Character creation
 
-The GM shows a fixed form (`hud.py --create`): name, street name, gender, role, the 10 stats as sliders, and your look (for the portrait).
+The GM first shows a language picker (English, Deutsch, or type any other language), then a fixed form (`hud.py --create`): name, street name, gender, role, the 10 stats as sliders, and your look (for the portrait).
 `engine.py create` then builds the character: HP, humanity, luck, the role's skills, gear and cyberware.
 
 > **Good to know:** Kai's in-chat UI is static. Fields can't react to each other and nothing is calculated live,
 > so a slider can't stop you from going over the 60 stat points. Instead, **when you submit, the stats are scaled
 > to exactly 60 automatically** and your priorities are kept (all maxed → all 6). No extra step, and the GM just tells you what changed.
 
-> **Language:** narration follows the language you play in, but the HUD, forms and rulebook are currently German only.
-> Multi-language support is planned.
+### 🌐 Languages
+
+- **Built in:** English and German: HUD, character form, WebUI, map, rulebook, world (place names, gear) and skills.
+- **Any other language:** pick "Other language" and type it (e.g. *Español*). The GM model translates the English UI pack
+  **once**; `i18n.py install` checks every key and placeholder and stores it in `/root/rpg_save/lang/`. Until then menus
+  stay English, the story is already in your language. Broken or missing keys fall back to English, so a pack can't break the HUD.
+- **Switch later:** ⚙️ Settings tab in the HUD → language buttons (the world keeps its place names).
+- **Internals are English:** soul, handbook, heartbeat and the engine's messages to the GM. That keeps every model on the same page.
+- **Voices follow the language:** Gemini and ElevenLabs speak every language; Edge/Azure pick voices of your language
+  (multilingual voices for rare ones); offline Piper voices exist for German and English (`sh install_local_tts.sh en`).
 
 ### 🗺️ Fog-of-war map
 
@@ -229,16 +239,17 @@ TTS model (e.g. an old `gemini-1.5-flash` setting) falls back to the cheap defau
 
 | Engine (WebUI) | Cost | Key | Notes |
 |---|---|---|---|
-| **Lokal auf dem Handy** (Piper via sherpa-onnx) | free, offline | none | German voices Thorsten (m), Kerstin (f), Thorsten-emotional (8 moods, e.g. whispering/angry) and more. ~4× faster than real time on a Galaxy S22. |
-| **Edge-Stimmen** (`edge-tts`) | free | none | Microsoft neural voices (Conrad, Katja, Killian, Amala, …). Unofficial endpoint, so it can break without notice. |
-| **Azure Speech F0** | free tier (~500k chars/month) | Azure key + region | Same neural voices + extra German ones, supports moods (`[Name\|m\|wütend]`). |
+| **Offline on the phone** (Piper via sherpa-onnx) | free, offline | none | German (Thorsten, Kerstin, Thorsten-emotional with 8 moods, …) and English (Ryan, Amy, Alan, Jenny, …). ~4× faster than real time on a Galaxy S22. |
+| **Edge voices** (`edge-tts`) | free | none | Microsoft neural voices in 140+ locales, picked for your game language. Unofficial endpoint, so it can break without notice. |
+| **Azure Speech F0** | free tier (~500k chars/month) | Azure key + region | Same neural voices (+ extra German ones), supports moods (`[Name\|m\|angry]`). |
 | Gemini TTS | free tier (limits vary) | Gemini key | see above |
 | ElevenLabs | 10k credits/month free | xi-api-key | best quality, smallest free tier |
 
 Install the local voices and edge-tts once (they go into `/root/rpg_save/tts/`, never into the repo):
 
 ```bash
-sh /root/rpg/install_local_tts.sh                           # Thorsten (m) + Kerstin (f), ~150 MB
+sh /root/rpg/install_local_tts.sh                           # 2 voices (m + f) for your game language
+sh /root/rpg/install_local_tts.sh en                        # English: Ryan + Amy
 sh /root/rpg/install_local_tts.sh thorsten_emotional-medium ramona-low   # more voices
 ```
 

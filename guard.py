@@ -33,7 +33,7 @@ HOOK = """#!/bin/sh
 # Installed by guard.py: the runtime copy never commits or pushes.
 [ "$RPG_DEV" = "1" ] && exit 0
 echo "BLOCKIERT: /root/rpg ist die Laufzeit-Kopie des Spiels. Code wird nur in der" >&2
-echo "Entwicklungsumgebung geändert und per 'git pull' geholt. (Override: RPG_DEV=1)" >&2
+echo "Dev environment changed and fetched via 'git pull'. (Override: RPG_DEV=1)" >&2
 exit 1
 """
 
@@ -104,7 +104,7 @@ def check(repair=True):
     status = git("status", "--porcelain", "--untracked-files=all")
     lines = [ln for ln in status.stdout.splitlines() if ln.strip()]
     if lines:
-        findings.append(f"{len(lines)} geänderte/neue Datei(en): " + ", ".join(ln[3:] for ln in lines[:5])
+        findings.append(f"{len(lines)} changed/new file(s): " + ", ".join(ln[3:] for ln in lines[:5])
                         + (" …" if len(lines) > 5 else ""))
         if repair:
             d = _archive_dir()
@@ -128,13 +128,13 @@ def check(repair=True):
 
 def main(argv):
     if not is_runtime():
-        print(f"Guard inaktiv: {REPO} ist nicht die Laufzeit-Kopie ({RUNTIME_DIR}).")
+        print(f"Guard inactive: {REPO} is not the runtime copy ({RUNTIME_DIR}).")
         return 0
     findings = check(repair="--status" not in argv)
     if not findings:
-        print("Guard: Spielcode unverändert.")
+        print("Guard: game code unchanged.")
         return 0
-    verb = "gefunden" if "--status" in argv else f"repariert (Beleg in {GUARD_DIR})"
+    verb = "found" if "--status" in argv else f"repaired (record in {GUARD_DIR})"
     for f in findings:
         print(f"Guard: {f} – {verb}")
     return 0

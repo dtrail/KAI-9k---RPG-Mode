@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402
 import mapview  # noqa: E402
+import i18n  # noqa: E402
 import providers  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
@@ -396,7 +397,14 @@ def character_defaults(key, gender, chars):
     }
 
 
-def assign_voice(key, gender, engine, sett, chars, catalog=None):
+def game_lang():
+    try:
+        return i18n.current() or "en"
+    except Exception:  # never let the language break the voices
+        return "de"
+
+
+def assign_voice(key, gender, engine, sett, chars, catalog=None, lang=None):
     """Pick a gender-matching base voice deterministically.
 
     Priority: explicit per-character override in settings/characters >
@@ -408,11 +416,12 @@ def assign_voice(key, gender, engine, sett, chars, catalog=None):
     char = chars.get(key, {}) if isinstance(chars, dict) else {}
 
     if engine in ("edge", "azure", "local"):
+        lang = lang or game_lang()
         if engine == "local":
-            table = {k: v.get("gender", "unknown") for k, v in (catalog or {}).get("local", {}).items()} \
-                or {k: v["gender"] for k, v in providers.local_voices().items()}
+            installed = (catalog or {}).get("local") or providers.local_voices()
+            table = {k: v.get("gender", "unknown") for k, v in installed.items() if v.get("lang", "de") == lang}
         else:
-            table = providers.neural_voices(engine)
+            table = providers.neural_voices(engine, lang)
         field = "local_voice" if engine == "local" else "neural_voice"
         explicit = char.get(field)
         if explicit in table and (gender == "unknown" or table[explicit] == gender):
@@ -421,7 +430,7 @@ def assign_voice(key, gender, engine, sett, chars, catalog=None):
         if not pool:
             return None
         if key == "gm" and engine != "local":
-            return "de-DE-ConradNeural" if gender != "female" else "de-DE-KatjaNeural"
+            return providers.narrator_voice(engine, lang, gender) or pool[0]
         return pool[_det_index(key, len(pool))]
 
     if engine == "gemini":
@@ -605,7 +614,7 @@ class TTSSceneRequest(BaseModel):
 def load_json(path):
     data = rpgpaths.load_json(path)
     if data is None:
-        raise HTTPException(status_code=500, detail=f"{os.path.basename(path)} fehlt oder ist kein gültiges JSON")
+        raise HTTPException(status_code=500, detail=f"{os.path.basename(path)} is missing or not valid JSON")
     return data
 
 def save_json(path, data):
@@ -647,16 +656,16 @@ def _http_json(req, timeout=60):
         body = e.read().decode("utf-8", "replace")[:500]
         raise HTTPException(status_code=502, detail=f"HTTP {e.code}: {body}")
     except urllib.error.URLError as e:
-        raise HTTPException(status_code=502, detail=f"Netzwerkfehler: {e.reason}")
+        raise HTTPException(status_code=502, detail=f"Network error: {e.reason}")
     except (TimeoutError, OSError) as e:  # read timeout on slow mobile data, connection reset
-        raise HTTPException(status_code=504, detail=f"Zeitüberschreitung/Netzwerk: {e}")
+        raise HTTPException(status_code=504, detail=f"Timeout/network: {e}")
 
 
 def _json_or_502(raw, label):
     try:
         return json.loads(raw)
     except ValueError:
-        raise HTTPException(status_code=502, detail=f"{label}: keine gültige Antwort ({raw[:120]!r})")
+        raise HTTPException(status_code=502, detail=f"{label}: no valid answer ({raw[:120]!r})")
 
 
 def gemini_groups(items):
@@ -707,7 +716,7 @@ def _gemini_audio(j):
             m = re.search(r"rate=(\d+)", mime)
             return strip_wav_header(base64.b64decode(inline["data"])), int(m.group(1)) if m else 24000
     err = (j.get("error") or {}).get("message") or json.dumps(j)[:300]
-    raise HTTPException(status_code=502, detail=f"Gemini TTS lieferte kein Audio: {err}")
+    raise HTTPException(status_code=502, detail=f"Gemini TTS returned no audio: {err}")
 
 
 def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = GEMINI_TTS_MODELS[0], style: str = ""):
@@ -762,423 +771,25 @@ def list_elevenlabs_models(api_key):
     return [m.get("model_id") for m in _json_or_502(raw, "ElevenLabs Modelle") if m.get("can_do_text_to_speech", True) and m.get("model_id")]
 
 
+WEBUI_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webui.html")
+
+
 @app.get("/")
 def get_index():
-    return HTMLResponse("""
-<!DOCTYPE html>
-<html lang="de">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Neon Ash // Cyberpunk RPG HUD & VN</title>
-    <style>
-        :root { --bg: #0b0f19; --card: #131b2e; --accent: #00ffcc; --accent2: #ff0055; --text: #e0f0ff; }
-        body { background: var(--bg); color: var(--text); font-family: 'Courier New', monospace; margin: 0; padding: 10px; }
-        h1 { font-size: 1.3rem; text-shadow: 0 0 10px var(--accent); border-bottom: 1px solid var(--accent); padding-bottom: 4px; margin-top: 0; }
-        .card { background: var(--card); border: 1px solid rgba(0,255,204,0.3); border-radius: 6px; padding: 10px; margin-bottom: 10px; box-shadow: 0 0 10px rgba(0,255,204,0.05); }
-        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
-        .sector { background: #1a2642; border: 1px solid rgba(0,255,204,0.5); padding: 8px; text-align: center; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
-        .sector:hover { background: var(--accent); color: var(--bg); font-weight: bold; }
-        .sector.locked { opacity: 0.4; cursor: not-allowed; border-color: #444; }
-        .sector.active { border: 2px solid var(--accent2); background: #26162b; }
-        button, select, input { background: var(--accent); color: var(--bg); border: none; padding: 6px 10px; font-weight: bold; border-radius: 4px; cursor: pointer; font-family: inherit; margin: 3px 0; }
-        button:hover { background: #fff; box-shadow: 0 0 8px #fff; }
-        button.secondary { background: #2a3a5a; color: var(--text); }
-        button.secondary:hover { background: #3a4a7a; }
-        .stat-row { display: flex; justify-content: space-between; margin: 3px 0; border-bottom: 1px dashed #1a2642; padding-bottom: 2px; font-size: 0.9rem; }
-        label { font-size: 0.85rem; display: block; margin: 5px 0 2px 0; }
+    """WebUI in the game language: {{key}} in HTML, T.key in the script (lang/<code>.json, keys w_*)."""
+    import html as _html
+    lang = i18n.current() or i18n.DEFAULT
+    with open(WEBUI_TEMPLATE, encoding="utf-8") as f:
+        page = f.read()
+    keys = {k for k in i18n._load(i18n.DEFAULT) if k.startswith("w_")}
+    texts = {k: i18n.t(k, lang) for k in keys}
+    page = re.sub(r"\{\{(w_\w+)\}\}", lambda m: _html.escape(texts.get(m.group(1), m.group(1))), page)
+    page = page.replace("{{_lang}}", _html.escape(lang))
+    page = page.replace("__GEMINI_FALLBACK__", json.dumps(GEMINI_TTS_MODELS))
+    page = page.replace("__ELEVEN_FALLBACK__", json.dumps(ELEVEN_MODELS))
+    page = page.replace("__TEXTS__", json.dumps(texts, ensure_ascii=False).replace("</", "<\\/"))
+    return HTMLResponse(page)
 
-        /* Visual Novel Box */
-        .vn-container { display: flex; align-items: flex-end; margin-top: 10px; min-height: 100px; }
-        .vn-avatar { width: 60px; height: 60px; border-radius: 50%; border: 2px solid var(--accent); background: #222; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; flex-shrink: 0; }
-        .vn-dialog { background: rgba(19, 27, 46, 0.95); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin-left: 8px; flex-grow: 1; font-size: 0.85rem; }
-
-        .tabs { display: flex; gap: 5px; margin-bottom: 10px; }
-        .tab { background: #1a2642; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
-        .tab.active { background: var(--accent); color: var(--bg); font-weight: bold; }
-        .tab-content { display: none; }
-        .tab-content.active { display: block; }
-    </style>
-</head>
-<body>
-    <h1>NEON ASH // TERMINAL v2.5</h1>
-
-    <div class="tabs">
-        <div class="tab active" onclick="switchTab('hud', this)">HUD & Stats</div>
-        
-        <div class="tab" onclick="switchTab('settings', this)">Settings</div>
-    </div>
-
-    <!-- HUD TAB -->
-    <div id="tab-hud" class="tab-content active">
-        <div class="card">
-            <h3>Status</h3>
-            <div id="stat-rows">Lade Spielstand…</div>
-            <div class="stat-row"><span>Status:</span> <strong id="c-pause" style="color:var(--accent2)">–</strong></div>
-            <button onclick="togglePause()">Pause / Unpause</button>
-        </div>
-
-        <div class="card" id="vn-box">
-            <h3>Letzte Szene</h3>
-            <div id="vn-text" class="vn-dialog" style="margin-left:0">Warte auf Game Master Input…</div>
-            <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                <button onclick="playLatest(true)" style="font-size:0.75rem;">🔊 Letzte Szene vertonen</button>
-                <button onclick="stopAudio()" class="secondary" style="font-size:0.75rem;">⏹ Stop</button>
-                <label style="margin:0;"><input type="checkbox" id="auto-narrate" onchange="saveSettings(true)"> Neue Szenen automatisch vertonen</label>
-            </div>
-            <div id="tts-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
-        </div>
-    </div>
-
-    <!-- SETTINGS TAB -->
-    <div id="tab-settings" class="tab-content">
-        <div class="card">
-            <h3>Audio & TTS Einstellungen</h3>
-            <div style="margin-bottom:12px;">
-                <label><input type="checkbox" id="elevenlabs-sub"> ElevenLabs Creator / Pro Abo aktiv (Multi-Voice & Custom Voices)</label>
-            </div>
-            <div style="margin-bottom:12px;">
-                <label>Gemini TTS Modell:</label><br>
-                <select id="tts-model-gemini" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
-                </select>
-            </div>
-            <div style="margin-bottom:12px;">
-                <label>ElevenLabs Modell:</label><br>
-                <select id="tts-model-eleven" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
-                </select>
-            </div>
-            <button onclick="loadModels(true)" class="secondary" style="font-size:0.75rem;">🔄 Verfügbare Modelle per API laden</button>
-            <span id="model-status" style="font-size:0.75rem; opacity:0.8;"></span><br><br>
-            <label><input type="checkbox" id="audio-toggle" > Audio-Vertonung aktivieren</label><br><br>
-            <label>TTS Engine:</label><br>
-            <select id="tts-engine"  style="width:100%">
-                <option value="gemini">Gemini Flash TTS (Default, Free Tier)</option>
-                <option value="elevenlabs">ElevenLabs Cloud</option>
-                <option value="edge">Edge-Stimmen (gratis, ohne Key, inoffiziell)</option>
-                <option value="azure">Azure Speech (Free Tier F0, Key nötig)</option>
-                <option value="local">Lokal auf dem Handy (Piper, offline, gratis)</option>
-                <option value="off">Aus</option>
-            </select>
-            <div id="local-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div><br>
-            <label>Gemini API Key:</label>
-            <input type="password" id="gemini-key" autocomplete="off" placeholder="Gemini API Key hier eintragen" style="width:100%" ><br><br>
-            <label>ElevenLabs API Key:</label>
-            <input type="password" id="el-key" autocomplete="off" placeholder="xi-api-key hier eintragen" style="width:100%">
-            <br><br>
-            <label>Azure Speech Key / Region:</label>
-            <div style="display:flex; gap:4px;">
-              <input type="password" id="azure-key" autocomplete="off" placeholder="Azure Speech Key" style="flex:2">
-              <input type="text" id="azure-region" placeholder="westeurope" style="flex:1">
-            </div><br>
-            <h3 style="margin-top:10px;">Szenenbilder</h3>
-            <label><input type="checkbox" id="images-toggle"> Bilder aktivieren (Porträts, Orte, Szenen)</label><br><br>
-            <label>Bild-Engine:</label><br>
-            <select id="image-engine" style="width:100%">
-                <option value="pollinations">Pollinations (gratis, ohne Key, mit Wasserzeichen)</option>
-                <option value="cloudflare">Cloudflare Workers AI FLUX (Gratis-Kontingent pro Tag)</option>
-                <option value="gemini">Gemini Bild (Gemini Key, Free Tier nicht garantiert)</option>
-            </select><br><br>
-            <label>Bildstil (wird an jeden Prompt angehängt):</label>
-            <input type="text" id="image-style" style="width:100%"><br><br>
-            <label>Cloudflare Account-ID / API-Token:</label>
-            <div style="display:flex; gap:4px;">
-              <input type="text" id="cf-account" placeholder="Account-ID" style="flex:1">
-              <input type="password" id="cf-token" autocomplete="off" placeholder="API-Token (Workers AI)" style="flex:1">
-            </div><br>
-            <label>Pollinations Token (optional):</label>
-            <input type="password" id="poll-token" autocomplete="off" placeholder="optional" style="width:100%"><br><br>
-            <button onclick="saveSettings()" style="background:#00bfa5;color:#000;border:none;padding:8px 16px;border-radius:4px;font-weight:bold;margin-bottom:10px;">Einstellungen speichern</button>
-
-            <h3 style="margin-top:15px;">Charakter-Stimmen (Gender ist fest)</h3>
-            <div id="char-list" style="font-size:0.8rem; margin-bottom:8px;">Lade Charaktere…</div>
-            <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px;">
-              <input type="text" id="ch-name" placeholder="Name (z.B. Mirek)" style="flex:1; min-width:110px;">
-              <select id="ch-gender" style="background:#111; color:#fff; border:1px solid #333;">
-                <option value="male">männlich</option><option value="female">weiblich</option><option value="unknown">unbekannt</option>
-              </select>
-              <input type="text" id="ch-style" placeholder="Stil (optional, z.B. leise, gehetzt)" style="flex:1; min-width:120px;">
-              <button onclick="saveCharacter()" style="background:#00ffcc;color:#000;">+ Charakter speichern</button>
-            </div>
-            <button onclick="refreshVoices()" class="secondary" style="font-size:0.75rem;">🔄 ElevenLabs-Stimmen per API laden</button>
-            <span id="voice-status" style="font-size:0.75rem; opacity:0.8;"></span>
-
-            <h3 style="margin-top:15px;">Visual Novel Mode</h3>
-            <label><input type="checkbox" id="vn-toggle"  checked> VN-Porträts & Dialogbox anzeigen</label>
-        </div>
-    </div>
-
-<script>
-function switchTab(name, el) {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-    if (el) el.classList.add('active');
-    document.getElementById('tab-' + name).classList.add('active');
-}
-
-const GEMINI_FALLBACK = """ + json.dumps(GEMINI_TTS_MODELS) + """;
-const ELEVEN_FALLBACK = """ + json.dumps(ELEVEN_MODELS) + """;
-let settingsCache = {};
-
-function fillSelect(id, models, selected) {
-    let sel = document.getElementById(id);
-    let list = models.slice();
-    // an unknown stored model (e.g. an invented name from an old version) is dropped, not kept selected
-    sel.innerHTML = list.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
-    sel.value = (selected && list.includes(selected)) ? selected : list[0];
-}
-
-async function loadModels(fromApi) {
-    let st = document.getElementById('model-status');
-    let g = GEMINI_FALLBACK, e = ELEVEN_FALLBACK;
-    if (fromApi) {
-        st.innerText = 'Lade Modelle…';
-        await saveSettings(true);
-        try {
-            let data = await (await fetch('/api/models')).json();
-            g = data.gemini; e = data.elevenlabs;
-            let errs = Object.entries(data.errors || {}).map(([k, v]) => k + ': ' + v);
-            st.innerText = errs.length ? ('⚠ ' + errs.join(' | ')) : '✅ ' + g.length + ' Gemini-TTS / ' + e.length + ' ElevenLabs-Modelle';
-        } catch (err) { st.innerText = 'Fehler: ' + err; }
-    }
-    fillSelect('tts-model-gemini', g, settingsCache.gemini_model);
-    fillSelect('tts-model-eleven', e, settingsCache.eleven_model);
-    try {
-        let h = await (await fetch('/api/health')).json();
-        let ls = document.getElementById('local-status');
-        ls.innerText = (h.local_voices.length ? '✅ Lokale Stimmen: ' + h.local_voices.join(', ') : '⚪ Keine lokale Stimme installiert')
-            + ' • ' + (h.edge_ready ? '✅ edge-tts bereit' : '⚪ edge-tts fehlt')
-            + ((h.local_voices.length && h.edge_ready) ? '' : ' → Installation: sh /root/rpg/install_local_tts.sh');
-    } catch (err) {}
-}
-
-function statRow(label, value) {
-    return '<div class="stat-row"><span>' + esc(label) + ':</span> <strong>' + esc(value) + '</strong></div>';
-}
-
-async function loadData() {
-    await loadStatus();
-    await loadSettingsForm();
-}
-
-async function loadStatus() {
-    try {
-        let data = await (await fetch('/api/state')).json();
-        let p = data.player || data;   // Neon Ash saves nest the character under "player"
-        let loc = (data.location && data.location.name) || data.location;
-        let rows = '';
-        if (p.name) rows += statRow('Runner', p.name + (p.archetype ? ' (' + p.archetype + ')' : ''));
-        if (p.hp !== undefined) rows += statRow('HP', p.hp + ' / ' + (p.max_hp ?? p.hp));
-        if (p.credits !== undefined) rows += statRow('Credits', p.credits + ' Cr');
-        let ess = p.essence ?? p.essenz;
-        if (ess !== undefined) rows += statRow('Essenz', ess + (p.max_essence ? ' / ' + p.max_essence : ''));
-        if (p.xp !== undefined) rows += statRow('XP', p.xp);
-        if (p.edge !== undefined) rows += statRow('Edge', p.edge + (p.max_edge !== undefined ? ' / ' + p.max_edge : ''));
-        if (p.ip !== undefined) rows += statRow('IP', p.ip);
-        if (p.humanity !== undefined) rows += statRow('Menschlichkeit', p.humanity + (p.max_humanity ? ' / ' + p.max_humanity : ''));
-        if (p.luck && p.luck.cur !== undefined) rows += statRow('Glück', p.luck.cur + ' / ' + p.luck.max);
-        if (p.armor !== undefined && p.armor !== null) {
-            let a = p.armor;
-            if (typeof a === 'object') {
-                let sp = (x) => (x && x.sp !== undefined) ? x.sp : 0;
-                a = 'Kopf SP ' + sp(a.head) + ' / Körper SP ' + sp(a.body);
-            }
-            rows += statRow('Rüstung', a);
-        }
-        if (loc) rows += statRow('Standort', loc);
-        let veh = p.vehicles || data.vehicles;
-        rows += statRow('Fahrzeug', (veh && veh.length) ? veh.join(', ') : 'Zu Fuß (2 Ticks/Reise)');
-        if (data.world_time || data.world_tick !== undefined) rows += statRow('Zeit', data.world_time || ('Tick ' + data.world_tick));
-        document.getElementById('stat-rows').innerHTML = rows || 'Kein Spielstand gefunden.';
-        let pauseEl = document.getElementById('c-pause');
-        pauseEl.innerText = data.paused ? 'PAUSIERT' : 'AKTIV';
-        pauseEl.style.color = data.paused ? 'var(--accent2)' : 'var(--accent)';
-    } catch (e) {
-        document.getElementById('stat-rows').innerText = 'Spielstand nicht lesbar: ' + e;
-    }
-}
-
-async function loadSettingsForm() {
-    let sData = await (await fetch('/api/settings')).json();
-    settingsCache = sData;
-    document.getElementById('audio-toggle').checked = !!sData.audio_enabled;
-    document.getElementById('tts-engine').value = sData.tts_engine || 'gemini';
-    document.getElementById('elevenlabs-sub').checked = !!sData.elevenlabs_subscription;
-    document.getElementById('gemini-key').value = sData.gemini_api_key || "";
-    document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
-    document.getElementById('azure-key').value = sData.azure_api_key || "";
-    document.getElementById('azure-region').value = sData.azure_region || "westeurope";
-    document.getElementById('images-toggle').checked = !!sData.images_enabled;
-    document.getElementById('image-engine').value = (sData.image_engine && sData.image_engine !== 'off') ? sData.image_engine : "pollinations";
-    document.getElementById('image-style').value = sData.image_style || "";
-    document.getElementById('cf-account').value = sData.cloudflare_account_id || "";
-    document.getElementById('cf-token').value = sData.cloudflare_api_token || "";
-    document.getElementById('poll-token').value = sData.pollinations_token || "";
-    document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
-    document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
-    document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";
-    loadModels(false);
-}
-
-// --- Automatic narration: poll every 3 s, narrate scenes newer than the page load ---
-let lastSceneId = null;   // null = baseline not yet known (don't replay old scenes on load)
-let narrating = false;
-let narratePending = false;  // a new scene arrived while the previous one was still being voiced
-
-function renderScene(scene) {
-    let box = document.getElementById('vn-text');
-    let html = esc(scene.text || '').replace(/\\[([^\\]\\n]+)\\]:/g, '<b style="color:var(--accent)">[$1]:</b>').replace(/\\n/g, '<br>');
-    box.innerHTML = html || 'Leere Szene.';
-}
-
-async function checkNewScene() {
-    try {
-        let data = await (await fetch('/api/latest_scene')).json();
-        if (!data.exists || !data.scene) {
-            if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
-            return;
-        }
-        let id = data.scene.id || data.scene.text;
-        if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return; }
-        if (id === lastSceneId) return;
-        lastSceneId = id;
-        renderScene(data.scene);
-        loadStatus();  // only the status rows: never overwrite what the user is typing in Settings
-        if (document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked) {
-            if (narrating) narratePending = true; else playLatest(false);
-        }
-    } catch (e) { /* server restarting - ignore */ }
-}
-setInterval(checkNewScene, 3000);
-checkNewScene();
-
-async function togglePause() {
-    await fetch('/api/toggle_pause', {method: 'POST'});
-    loadData();
-}
-
-async function saveSettings(skipLoad) {
-    let settings = {
-        audio_enabled: document.getElementById('audio-toggle').checked,
-        tts_engine: document.getElementById('tts-engine').value,
-        gemini_api_key: document.getElementById('gemini-key').value,
-        elevenlabs_api_key: document.getElementById('el-key').value,
-        // voices/elevenlabs_voices intentionally omitted: server-side merge keeps stored maps.
-        visual_novel_mode: document.getElementById('vn-toggle').checked,
-        auto_narrate: document.getElementById('auto-narrate').checked,
-        gemini_model: document.getElementById('tts-model-gemini').value,
-        eleven_model: document.getElementById('tts-model-eleven').value,
-        elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
-        azure_api_key: document.getElementById('azure-key').value,
-        azure_region: document.getElementById('azure-region').value.trim(),
-        images_enabled: document.getElementById('images-toggle').checked,
-        image_engine: document.getElementById('image-engine').value,
-        image_style: document.getElementById('image-style').value,
-        cloudflare_account_id: document.getElementById('cf-account').value.trim(),
-        cloudflare_api_token: document.getElementById('cf-token').value,
-        pollinations_token: document.getElementById('poll-token').value,
-    };
-    Object.assign(settingsCache, settings);
-    await fetch('/api/settings', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(settings)
-    });
-    if (!skipLoad) loadData();
-}
-
-let currentAudio = null;
-function stopAudio() {
-    if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio = null; }
-}
-async function playLatest(manual) {
-    if (narrating) return;
-    stopAudio();
-    let st = document.getElementById('tts-status');
-    narrating = true;
-    st.innerText = '⏳ Vertone Szene…';
-    try {
-        let res = await fetch('/api/tts_scene', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({engine: document.getElementById('tts-engine').value})
-        });
-        if (!res.ok) {
-            let err = await res.json().catch(() => ({}));
-            st.innerText = '❌ TTS Fehler: ' + (err.detail || res.status);
-            if (manual) alert('TTS Fehler: ' + (err.detail || res.status));
-            return;
-        }
-        let url = URL.createObjectURL(await res.blob());
-        currentAudio = new Audio(url);
-        currentAudio.onended = () => { st.innerText = '✅ Fertig'; };
-        try {
-            await currentAudio.play();
-            st.innerText = '🔊 Spielt…';
-        } catch (e) {
-            // Browsers block autoplay until the page got one tap.
-            st.innerText = '⚠ Autoplay blockiert – einmal "Letzte Szene vertonen" tippen, danach läuft es automatisch.';
-        }
-    } finally {
-        narrating = false;
-        if (narratePending) { narratePending = false; playLatest(false); }
-    }
-}
-
-let allCharacters = {};
-function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
-async function loadCharacters() {
-    try {
-        let res = await fetch('/api/characters');
-        allCharacters = await res.json();
-        let html = '';
-        for (let [key, c] of Object.entries(allCharacters)) {
-            let g = {'male':'♂ m','female':'♀ w','neutral':'⚧ d','unknown':'?'}[c.gender] || c.gender;
-            html += '<div style="border:1px solid #1a2642; border-radius:4px; padding:6px; margin-bottom:4px;">'
-                  + '<b>' + esc(c.name||key) + '</b> [' + esc(key) + '] · ' + esc(g)
-                  + (c.style ? ' · <i>' + esc(c.style) + '</i>' : '')
-                  + '<br><span style="opacity:0.8">Gemini: ' + esc(c.resolved_gemini_voice||'-') + ' · ElevenLabs: ' + esc(c.resolved_elevenlabs_voice||'-')
-                  + ' · Pitch ×' + esc(c.pitch_factor||1) + ' · Speed ×' + esc(c.speed||1) + '</span>'
-                  + '<br><button class="secondary" data-reset-voice="' + esc(key) + '" style="font-size:0.7rem; padding:3px 8px;">🎲 Stimme neu würfeln (Gender bleibt)</button>'
-                  + '</div>';
-        }
-        let listEl = document.getElementById('char-list');
-        listEl.innerHTML = html || 'Noch keine Charaktere.';
-        listEl.querySelectorAll('[data-reset-voice]').forEach(function(btn){
-            btn.addEventListener('click', function(){ resetCharVoice(btn.getAttribute('data-reset-voice')); });
-        });
-    } catch(e) { document.getElementById('char-list').innerText = 'Fehler: ' + e; }
-}
-async function saveCharacter() {
-    let name = document.getElementById('ch-name').value.trim();
-    if (!name) { alert('Bitte Namen eingeben.'); return; }
-    let body = {name: name, gender: document.getElementById('ch-gender').value, style: document.getElementById('ch-style').value.trim()};
-    let res = await fetch('/api/characters', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-    let data = await res.json();
-    if (!res.ok) { alert('Fehler: ' + (data.detail || res.status)); return; }
-    document.getElementById('ch-name').value = ''; document.getElementById('ch-style').value = '';
-    loadCharacters();
-}
-async function resetCharVoice(key) {
-    let res = await fetch('/api/characters/reset_voices', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({key: key})});
-    if (!res.ok) { alert('Fehler beim Neu-Würfeln.'); return; }
-    loadCharacters();
-}
-async function refreshVoices() {
-    let st = document.getElementById('voice-status'); st.innerText = 'Lade Stimmen…';
-    await saveSettings(true);
-    let res = await fetch('/api/voices/refresh', {method:'POST'});
-    let data = await res.json().catch(()=>({}));
-    if (!res.ok) { st.innerText = 'Fehler: ' + (data.detail || res.status); return; }
-    st.innerText = '✅ ' + data.count + ' ElevenLabs-Stimmen geladen.';
-    loadCharacters();
-}
-
-loadData();
-loadCharacters();
-</script>
-</body>
-</html>
-    """)
 
 @app.get("/api/state")
 def api_get_state():
@@ -1299,7 +910,7 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
     if engine == "gemini":
         api_key = sett.get("gemini_api_key", "")
         if not api_key:
-            raise HTTPException(status_code=400, detail="Gemini API Key fehlt (WebUI → Settings)")
+            raise HTTPException(status_code=400, detail="Gemini API key missing (WebUI → Settings)")
         items = []
         for key, display, _g, style_hint, diag in segments:
             rec = resolved[key]
@@ -1320,7 +931,7 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
     if engine == "elevenlabs":
         api_key = sett.get("elevenlabs_api_key", "")
         if not api_key:
-            raise HTTPException(status_code=400, detail="ElevenLabs API Key fehlt (WebUI → Settings)")
+            raise HTTPException(status_code=400, detail="ElevenLabs API key missing (WebUI → Settings)")
         out = []
         for key, _d, _g, _s, diag in segments:
             rec = resolved[key]
@@ -1346,13 +957,17 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
                 rec = resolved[key]
                 voice = assign_voice(key, rec.get("gender", "unknown"), "azure", sett, chars, catalog)
                 parts.append((diag, voice, rec.get("pitch_factor", 1.0), style_hint or rec.get("style", "")))
-            pcm, rate = providers.azure_tts_scene(parts, sett.get("azure_api_key", ""), sett.get("azure_region", ""))
+            pcm, rate = providers.azure_tts_scene(parts, sett.get("azure_api_key", ""), sett.get("azure_region", ""),
+                                                  i18n.locale(game_lang()))
             return wav_header(sample_rate=rate, data_size=len(pcm)) + pcm, "audio/wav"
 
         if engine == "local":
             cat = {"local": providers.local_voices()}
-            if not cat["local"]:
-                raise providers.ProviderError(400, "Keine lokale Stimme installiert: sh /root/rpg/install_local_tts.sh")
+            lang = game_lang()
+            if not any(v.get("lang", "de") == lang for v in cat["local"].values()):
+                raise providers.ProviderError(
+                    400, f"No offline voice for '{lang}' installed: sh /root/rpg/install_local_tts.sh {lang} "
+                         f"(offline voices exist for de and en; other languages: use the edge engine)")
             req = []
             for key, _d, _g, style_hint, diag in segments:
                 rec = resolved[key]
@@ -1362,7 +977,7 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
     except providers.ProviderError as e:
         raise HTTPException(status_code=e.status, detail=e.detail)
 
-    raise HTTPException(status_code=400, detail="TTS-Engine ist aus oder unbekannt")
+    raise HTTPException(status_code=400, detail="TTS engine is off or unknown")
 
 
 def scene_segments(text):
@@ -1379,7 +994,7 @@ def scene_segments(text):
 def api_tts(req: TTSRequest):
     sett = load_json(SETTINGS_PATH)
     if not sett.get("audio_enabled", False):
-        raise HTTPException(status_code=400, detail="Audio ist in den Settings deaktiviert")
+        raise HTTPException(status_code=400, detail="Audio is switched off in the settings")
     engine = req.engine or sett.get("tts_engine", "gemini")
     key, tag_gender, tag_style = speaker_key_from_name(req.speaker or "gm")
     display = (req.speaker or "gm").split("|")[0].strip("[] ")
@@ -1503,11 +1118,11 @@ def api_tts_scene(req: TTSSceneRequest):
     """Narrate latest_scene.json. Every [Tag]: block switches the speaker;
     untagged paragraphs fall back to the narrator (see scene_tags.py)."""
     if not os.path.exists(LATEST_SCENE_PATH):
-        raise HTTPException(status_code=404, detail="Keine letzte Szene gefunden")
+        raise HTTPException(status_code=404, detail="No last scene found")
     scene = load_json(LATEST_SCENE_PATH)
     segs = scene_segments(scene.get("text", ""))
     if not segs:
-        raise HTTPException(status_code=404, detail="Szene leer")
+        raise HTTPException(status_code=404, detail="Scene is empty")
     sett = load_json(SETTINGS_PATH)
     engine = req.engine or sett.get("tts_engine", "gemini")
     audio, media = synthesize_segments(segs, engine, sett, load_characters(), load_voice_catalog())
@@ -1519,7 +1134,7 @@ def api_post_scene(data: dict):
     """Store a new scene for narration (alternative to hud.py --narration)."""
     text = scene_tags.normalize_scene(str(data.get("text", "")))
     if not text:
-        raise HTTPException(status_code=400, detail="text fehlt")
+        raise HTTPException(status_code=400, detail="text missing")
     import time as _t
     scene = {"id": str(int(_t.time() * 1000)), "created": _t.strftime("%Y-%m-%dT%H:%M:%S"),
              "speakers": scene_tags.speakers(text), "text": text}
@@ -1568,7 +1183,7 @@ def api_visuals(data: dict):
     -> {"urls": {key: url}}. Each subject is painted once and then reused."""
     sett = _settings_or_empty()
     if not providers.images_on(sett):
-        raise HTTPException(status_code=400, detail="Bilder sind aus (WebUI → Settings → Szenenbilder)")
+        raise HTTPException(status_code=400, detail="Pictures are off (WebUI → Settings → scene pictures)")
     urls = {}
     for item in (data.get("items") or [])[:12]:
         kind, key, prompt = item.get("kind", "scene"), str(item.get("key") or ""), str(item.get("prompt") or "")
@@ -1585,11 +1200,11 @@ def api_image(data: dict):
     """One free scene picture (hud.py --image) -> {"id", "url"}."""
     prompt = str(data.get("prompt") or "").strip()
     if not prompt:
-        raise HTTPException(status_code=400, detail="prompt fehlt")
+        raise HTTPException(status_code=400, detail="prompt missing")
     res = api_visuals({"items": [{"kind": "scene", "key": prompt[:600], "prompt": prompt}]})
     url = res["urls"].get(prompt[:600])
     if not url:
-        raise HTTPException(status_code=400, detail="prompt ungültig")
+        raise HTTPException(status_code=400, detail="prompt invalid")
     return {"id": url.rsplit("/", 1)[1], "url": url}
 
 
@@ -1598,9 +1213,9 @@ def get_image(iid: str):
     """Serve a painted picture. Kai's image loader may ask before the worker is done:
     then wait a little; on a later turn the cached file is served instantly."""
     if not re.fullmatch(r"[0-9a-f]{16}", iid):
-        raise HTTPException(status_code=404, detail="Unbekanntes Bild")
+        raise HTTPException(status_code=404, detail="Unknown picture")
     if iid not in providers._index():
-        raise HTTPException(status_code=404, detail="Unbekanntes Bild")
+        raise HTTPException(status_code=404, detail="Unknown picture")
     providers.enqueue(iid)
     got = providers.wait_for(iid, timeout=25)
     if not got:

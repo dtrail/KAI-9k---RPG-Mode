@@ -17,6 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import i18n  # noqa: E402
 import rpgpaths  # noqa: E402
 
 BACKUP_DIR = os.path.join(rpgpaths.SAVE_DIR, "backups")
@@ -80,6 +81,7 @@ def repair(state):
     """Fix values in place -> list of human-readable fixes."""
     fixes = []
     p = state["player"] if isinstance(state.get("player"), dict) else state
+    lang = i18n.current(state)
 
     for key in ("hp", "max_hp", "credits", "xp", "ip", "humanity", "max_humanity", "world_tick"):
         target = state if key == "world_tick" else p
@@ -109,16 +111,16 @@ def repair(state):
                     fixes.append(f"{key}.{k} '{v}' → {d[k]}")
     luck = p.get("luck")
     if isinstance(luck, dict) and (_num(luck.get("cur"), 0) or 0) > (_num(luck.get("max"), 0) or 0):
-        fixes.append(f"Glück {luck.get('cur')} → {luck.get('max')}")
+        fixes.append(i18n.t("sc_luck", lang, a=luck.get("cur"), b=luck.get("max")))
         luck["cur"] = luck.get("max")
     for key in ("inventory", "cyberware", "conditions"):
         if key in p and p[key] is not None and not isinstance(p[key], (list, dict)):
-            fixes.append(f"{key} war kein Liste → [{p[key]!r}]")
+            fixes.append(i18n.t("sc_not_list", lang, key=key, v=repr(p[key])))
             p[key] = [p[key]]
     for key in ("pending_events", "log_entries"):
         if key in state and not isinstance(state[key], list):
             state[key] = [] if state[key] in (None, "", {}) else [state[key]]
-            fixes.append(f"{key} → Liste")
+            fixes.append(i18n.t("sc_to_list", lang, key=key))
     if "paused" in state and not isinstance(state["paused"], bool):
         state["paused"] = str(state["paused"]).lower() in ("true", "1", "ja", "yes")
         fixes.append("paused → true/false")
@@ -127,13 +129,13 @@ def repair(state):
         nodes = m.get("nodes") or []
         good = [n for n in nodes if isinstance(n, dict) and n.get("id")]
         if len(good) != len(nodes):
-            fixes.append(f"{len(nodes) - len(good)} kaputte Kartenorte entfernt")
+            fixes.append(i18n.t("sc_nodes", lang, n=len(nodes) - len(good)))
             m["nodes"] = good
         ids = {n["id"] for n in good}
         edges = m.get("edges") or []
         ok = [e for e in edges if isinstance(e, list) and len(e) == 2 and e[0] in ids and e[1] in ids]
         if len(ok) != len(edges):
-            fixes.append(f"{len(edges) - len(ok)} Kartenwege ohne gültige Orte entfernt")
+            fixes.append(i18n.t("sc_edges", lang, n=len(edges) - len(ok)))
             m["edges"] = ok
     return fixes
 
@@ -157,14 +159,13 @@ def check(path=None):
         shutil.copyfile(path, broken)
         state, name = restore_latest()
         if state is None:
-            return None, [f"state.json ist kaputt und es gibt kein Backup (kaputte Datei: {broken})"]
-        msgs.append(f"state.json war kaputt → letztes gutes Backup {name} wiederhergestellt "
-                    f"(kaputte Datei aufgehoben: backups/{os.path.basename(broken)})")
+            return None, [i18n.t("sc_no_backup", broken=broken)]
+        msgs.append(i18n.t("sc_restored", i18n.current(state), name=name, broken=os.path.basename(broken)))
     elif not raw_ok:
-        msgs.append("state.json hatte ungültiges JSON (z. B. '+1' oder Komma zu viel) → repariert")
+        msgs.append(i18n.t("sc_bad_json", i18n.current(state)))
     fixes = repair(state)
     if fixes:
-        msgs.append("Werte repariert: " + "; ".join(fixes[:6]) + (" …" if len(fixes) > 6 else ""))
+        msgs.append(i18n.t("sc_fixed", i18n.current(state), list="; ".join(fixes[:6]) + (" …" if len(fixes) > 6 else "")))
     if msgs:
         rpgpaths.save_json(path, state)
     backup(state)
@@ -173,4 +174,4 @@ def check(path=None):
 
 if __name__ == "__main__":
     st, messages = check()
-    print("\n".join(messages) or ("OK" if st is not None else "Kein Spielstand"))
+    print("\n".join(messages) or ("OK" if st is not None else "No save"))

@@ -8,9 +8,15 @@ Undiscovered nodes are hidden. Undiscovered nodes next to a discovered one show
 as "?" (you know there is *something* down that street). Kai renders SVG with
 AndroidSVG: no filters, so the fog is done with radial-gradient "light" only.
 """
+
 import hashlib
 import json
 from xml.sax.saxutils import escape
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import i18n  # noqa: E402
 
 TYPE_STYLE = {  # type -> (emoji for the grid, svg colour, short svg glyph)
     "safehouse": ("🏠", "#4dd0e1", "H"), "bar": ("🍸", "#ce93d8", "B"), "shop": ("🛒", "#aed581", "S"),
@@ -149,7 +155,7 @@ def svg(state):
                    f'stroke="#ff2e88" stroke-width="2.5" stroke-dasharray="3,3"/>')
     known = sum(1 for n in nodes if n.get("discovered"))
     out.append(f'<text x="10" y="{H - 10}" font-size="10" font-family="sans-serif" fill="#607d8b">'
-               f'Entdeckt: {known}/{len(nodes)}  •  ◎ = Standort  •  ? = unerforscht</text>')
+               + escape(i18n.t('map_caption', i18n.current(state), known=known, total=len(nodes))) + '</text>')
     out.append("</svg>")
     return "\n".join(out)
 
@@ -178,11 +184,12 @@ def grid(state):
         else:
             cells[r][c] = TYPE_STYLE.get(n.get("type"), DEFAULT_STYLE)[0]
     legend = []
+    lang = i18n.current(state)
     for n in nodes:
         if n.get("discovered"):
             mark = "📍" if n["id"] == here else TYPE_STYLE.get(n.get("type"), DEFAULT_STYLE)[0]
-            legend.append(f"{mark} {n.get('name')}" + ("" if n.get("visited") or n["id"] == here else " (noch nicht besucht)"))
+            legend.append(f"{mark} {n.get('name')}" + ("" if n.get("visited") or n["id"] == here else i18n.t("legend_unvisited", lang)))
     hidden = sum(1 for n in nodes if not n.get("discovered"))
     if hidden:
-        legend.append(f"❔ {len(hint)} Hinweis(e) auf unerforschte Orte • {hidden} Ort(e) im Nebel")
+        legend.append(i18n.t("legend_fog", lang, hints=len(hint), hidden=hidden))
     return cells, legend

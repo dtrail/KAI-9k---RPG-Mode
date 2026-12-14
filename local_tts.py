@@ -1,4 +1,4 @@
-"""Offline German TTS on the phone (Piper voices via sherpa-onnx). Free, no API key.
+"""Offline TTS on the phone (German + English voices) (Piper voices via sherpa-onnx). Free, no API key.
 
 Runs inside its own venv (created by install_local_tts.sh under rpg_save/tts/),
 called by server.py:
@@ -14,6 +14,7 @@ import array
 import io
 import json
 import os
+import re
 import sys
 import wave
 
@@ -32,7 +33,21 @@ VOICES = {
     "kerstin-low": {"gender": "female", "label": "Kerstin (w)"},
     "eva_k-x_low": {"gender": "female", "label": "Eva (w, leicht)"},
     "ramona-low": {"gender": "female", "label": "Ramona (w)"},
+    # English (ids carry the locale)
+    "en_US-ryan-medium": {"gender": "male", "label": "Ryan (m, US)"},
+    "en_US-joe-medium": {"gender": "male", "label": "Joe (m, US)"},
+    "en_GB-alan-medium": {"gender": "male", "label": "Alan (m, UK)"},
+    "en_GB-northern_english_male-medium": {"gender": "male", "label": "Northern English (m, UK)"},
+    "en_US-amy-low": {"gender": "female", "label": "Amy (f, US)"},
+    "en_US-lessac-medium": {"gender": "female", "label": "Lessac (f, US)"},
+    "en_US-kristin-medium": {"gender": "female", "label": "Kristin (f, US)"},
+    "en_GB-jenny_dioco-medium": {"gender": "female", "label": "Jenny (f, UK)"},
 }
+
+
+def stem(vid):
+    """File stem of a voice: German ids are short ('thorsten-medium'), others carry the locale."""
+    return vid if re.match(r"[a-z]{2}_[A-Z]{2}-", vid) else f"de_DE-{vid}"
 STYLE_WORDS = {  # style text from the speaker tag -> emotional speaker id
     1: ("wütend", "zornig", "aggressiv", "angry", "brüllt", "schreit"),
     7: ("flüster", "leise", "whisper", "gedämpft"),
@@ -47,10 +62,10 @@ STYLE_WORDS = {  # style text from the speaker tag -> emotional speaker id
 def installed():
     out = {}
     for vid, meta in VOICES.items():
-        d = os.path.join(MODELS_DIR, f"vits-piper-de_DE-{vid}")
-        onnx = os.path.join(d, f"de_DE-{vid}.onnx")
+        d = os.path.join(MODELS_DIR, f"vits-piper-{stem(vid)}")
+        onnx = os.path.join(d, f"{stem(vid)}.onnx")
         if os.path.exists(onnx):
-            out[vid] = dict(meta, path=d)
+            out[vid] = dict(meta, path=d, lang=stem(vid)[:2])
     return out
 
 
@@ -74,7 +89,7 @@ def engine(voice):
         d = installed()[voice]["path"]
         cfg = sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(
             vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                model=os.path.join(d, f"de_DE-{voice}.onnx"), tokens=os.path.join(d, "tokens.txt"),
+                model=os.path.join(d, f"{stem(voice)}.onnx"), tokens=os.path.join(d, "tokens.txt"),
                 data_dir=os.path.join(d, "espeak-ng-data")),
             num_threads=min(3, os.cpu_count() or 1)))
         _engines[voice] = sherpa_onnx.OfflineTts(cfg)

@@ -67,11 +67,34 @@ CLOUDFLARE_IMAGE_MODELS = ["@cf/black-forest-labs/flux-1-schnell"]
 DEFAULT_IMAGE_STYLE = "cyberpunk, neon noir, rain, cinematic lighting, detailed digital art, no text"
 
 
-def neural_voices(engine):
-    v = dict(NEURAL_DE_VOICES)
-    if engine == "azure":
-        v.update(AZURE_ONLY_DE_VOICES)
-    return v
+EDGE_CATALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "edge_voices.json")
+NARRATOR_VOICES = {"de": ("de-DE-ConradNeural", "de-DE-KatjaNeural"), "en": ("en-US-AndrewNeural", "en-US-AvaNeural")}
+
+
+def neural_voices(engine, lang="de"):
+    """Edge/Azure voices for the game language -> {voice: gender}. Unknown languages get the
+    multilingual voices (they speak almost any language)."""
+    if lang == "de":
+        v = dict(NEURAL_DE_VOICES)
+        if engine == "azure":
+            v.update(AZURE_ONLY_DE_VOICES)
+        return v
+    try:
+        with open(EDGE_CATALOG, encoding="utf-8") as f:
+            cat = {k: d for k, d in json.load(f).items() if not k.startswith("_")}
+    except (OSError, ValueError):
+        cat = {}
+    v = {name: g for loc, d in cat.items() if loc.split("-")[0] == lang for name, g in d.items()}
+    return v or {name: g for d in cat.values() for name, g in d.items() if "Multilingual" in name}
+
+
+def narrator_voice(engine, lang, gender):
+    """Steady narrator voice: fixed for de/en, else the first voice of the main locale."""
+    if lang in NARRATOR_VOICES:
+        return NARRATOR_VOICES[lang][1 if gender == "female" else 0]
+    pool = neural_voices(engine, lang)
+    want = "female" if gender == "female" else "male"
+    return next((v for v in sorted(pool) if pool[v] == want), None) or (sorted(pool)[0] if pool else None)
 
 
 # ---------------------------------------------------------------------------
@@ -89,9 +112,9 @@ def _run(cmd, stdin=None, timeout=180):
     try:
         p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout)
     except FileNotFoundError:
-        raise ProviderError(400, "Lokale TTS nicht installiert: sh /root/rpg/install_local_tts.sh")
+        raise ProviderError(400, "Offline TTS not installed: sh /root/rpg/install_local_tts.sh")
     except subprocess.TimeoutExpired:
-        raise ProviderError(504, f"Zeitüberschreitung: {os.path.basename(cmd[0])}")
+        raise ProviderError(504, f"Timeout: {os.path.basename(cmd[0])}")
     if p.returncode != 0:
         err = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()
         raise ProviderError(502, (err[-1] if err else f"exit {p.returncode}")[:300])
@@ -108,7 +131,7 @@ def pitch_hz(factor):
 # ---------------------------------------------------------------------------
 def edge_tts(text, voice, pitch=1.0, rate=1.0):
     if not venv_ready("edge-tts"):
-        raise ProviderError(400, "edge-tts nicht installiert: sh /root/rpg/install_local_tts.sh")
+        raise ProviderError(400, "edge-tts not installed: sh /root/rpg/install_local_tts.sh")
     fd, out = tempfile.mkstemp(suffix=".mp3")
     os.close(fd)
     try:
@@ -120,7 +143,7 @@ def edge_tts(text, voice, pitch=1.0, rate=1.0):
     finally:
         os.unlink(out)
     if not data:
-        raise ProviderError(502, "edge-tts lieferte kein Audio (Netz? Dienst geändert?)")
+        raise ProviderError(502, "edge-tts returned no audio (network? service changed?)")
     return data
 
 
@@ -150,7 +173,7 @@ def azure_tts_scene(parts, key, region, lang="de-DE"):
     """Whole scene in ONE request: SSML may switch <voice> as often as needed.
     parts: [(text, voice, pitch, style)] -> (pcm16 bytes, sample_rate)."""
     if not key or not region:
-        raise ProviderError(400, "Azure Key und Region fehlen (WebUI → Settings)")
+        raise ProviderError(400, "Azure key and region missing (WebUI → Settings)")
     # <break> must live inside a <voice>: every voice except the last ends with the pause
     body = "".join(_azure_voice_xml(*p, pause=i < len(parts) - 1) for i, p in enumerate(parts))
     ssml = ('<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
@@ -183,7 +206,7 @@ def local_voices():
 def local_tts(segments):
     """segments: [{"text","voice","pitch","style"}] -> wav bytes (one process for the whole scene)."""
     if not venv_ready():
-        raise ProviderError(400, "Lokale TTS nicht installiert: sh /root/rpg/install_local_tts.sh")
+        raise ProviderError(400, "Offline TTS not installed: sh /root/rpg/install_local_tts.sh")
     env_req = json.dumps({"segments": segments, "pause_ms": 250}).encode("utf-8")
     return _run([venv_bin("python"), LOCAL_TTS, "synth"], stdin=env_req, timeout=300)
 
@@ -223,7 +246,7 @@ def gen_pollinations(prompt, sett, width=768, height=512):
 def gen_cloudflare(prompt, sett, width=768, height=512):
     acct, token = (sett.get("cloudflare_account_id") or "").strip(), (sett.get("cloudflare_api_token") or "").strip()
     if not acct or not token:
-        raise ProviderError(400, "Cloudflare Account-ID und API-Token fehlen (WebUI → Settings)")
+        raise ProviderError(400, "Cloudflare account ID and API token missing (WebUI → Settings)")
     model = sett.get("cloudflare_image_model") or CLOUDFLARE_IMAGE_MODELS[0]
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}",
@@ -232,14 +255,14 @@ def gen_cloudflare(prompt, sett, width=768, height=512):
     res = json.loads(_http(req, "Cloudflare"))
     img = (res.get("result") or {}).get("image")
     if not img:
-        raise ProviderError(502, f"Cloudflare: kein Bild in der Antwort {str(res)[:200]}")
+        raise ProviderError(502, f"Cloudflare: no picture in the answer {str(res)[:200]}")
     return base64.b64decode(img)
 
 
 def gen_gemini(prompt, sett, width=768, height=512):
     key = (sett.get("gemini_api_key") or "").strip()
     if not key:
-        raise ProviderError(400, "Gemini API Key fehlt (WebUI → Settings)")
+        raise ProviderError(400, "Gemini API key missing (WebUI → Settings)")
     model = sett.get("gemini_image_model") or GEMINI_IMAGE_MODELS[0]
     req = urllib.request.Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -252,7 +275,7 @@ def gen_gemini(prompt, sett, width=768, height=512):
             data = (part.get("inlineData") or part.get("inline_data") or {}).get("data")
             if data:
                 return base64.b64decode(data)
-    raise ProviderError(502, f"Gemini Bild: keine Bilddaten {str(res)[:200]}")
+    raise ProviderError(502, f"Gemini image: no picture data {str(res)[:200]}")
 
 
 GENERATORS = {"pollinations": gen_pollinations, "cloudflare": gen_cloudflare, "gemini": gen_gemini}
@@ -313,7 +336,7 @@ def full_prompt(kind, prompt, sett):
 def register(kind, key, prompt, sett):
     """Remember what to paint for a subject -> id. Existing subjects keep their first prompt."""
     if not images_on(sett):
-        raise ProviderError(400, "Bilder sind aus (WebUI → Settings → Szenenbilder)")
+        raise ProviderError(400, "Pictures are off (WebUI → Settings → scene pictures)")
     iid = image_id(kind, key)
     os.makedirs(IMAGE_DIR, exist_ok=True)
     with _index_lock:
@@ -333,15 +356,15 @@ def generate(iid, sett):
         return data, sniff_type(data)
     meta = _index().get(iid)
     if not meta:
-        raise ProviderError(404, "Unbekanntes Bild")
+        raise ProviderError(404, "Unknown picture")
     engine = sett.get("image_engine", "off")
     gen = GENERATORS.get(engine)
     if not gen:
-        raise ProviderError(400, f"Bild-Engine '{engine}' ist aus oder unbekannt")
+        raise ProviderError(400, f"Picture engine '{engine}' is off or unknown")
     w, h = KIND_SIZE.get(meta.get("kind"), (768, 512))
     data = gen(full_prompt(meta.get("kind"), meta["prompt"], sett), sett, w, h)
     if sniff_type(data) == "application/octet-stream":
-        raise ProviderError(502, "Anbieter lieferte kein Bild")
+        raise ProviderError(502, "The provider returned no picture")
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(data)

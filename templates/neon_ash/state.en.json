@@ -1,0 +1,279 @@
+{
+  "campaign": "Neon Ash",
+  "ruleset": "neon_ash_red",
+  "paused": true,
+  "character_created": false,
+  "world_tick": 0,
+  "world_time": "2089-11-14 08:00",
+  "player": {
+    "name": "Name",
+    "handle": "Handle",
+    "role": "Netrunner",
+    "role_rank": 4,
+    "gender": "male",
+    "stats": {
+      "INT": 6,
+      "REF": 6,
+      "DEX": 5,
+      "TECH": 7,
+      "COOL": 5,
+      "WILL": 6,
+      "LUCK": 5,
+      "MOVE": 5,
+      "BODY": 5,
+      "EMP": 6
+    },
+    "hp": 40,
+    "max_hp": 40,
+    "luck": {
+      "cur": 5,
+      "max": 5
+    },
+    "humanity": 58,
+    "max_humanity": 58,
+    "ip": 0,
+    "credits": 500,
+    "armor": {
+      "head": null,
+      "body": {
+        "name": "Kevlar jacket",
+        "sp": 7,
+        "max_sp": 7
+      }
+    },
+    "skills": {
+      "Interface": 4,
+      "Perception": 4,
+      "Evasion": 3,
+      "Stealth": 4,
+      "Handgun": 3,
+      "Basic Tech": 4,
+      "Electronics/Security": 4,
+      "Research": 4,
+      "Streetwise": 3,
+      "Persuasion": 2,
+      "First Aid": 2,
+      "Athletics": 2,
+      "Education": 3,
+      "Concentration": 3
+    },
+    "cyberware": [
+      {
+        "name": "Neural link",
+        "humanity_cost": 2,
+        "effect": "required for a cyberdeck"
+      }
+    ],
+    "inventory": [
+      {
+        "name": "Stimpack",
+        "type": "consumable",
+        "qty": 2,
+        "effect": "Heals 2d6 HP",
+        "value": 50
+      },
+      {
+        "name": "Medium pistol",
+        "type": "weapon",
+        "slot": "hands",
+        "effect": "2d6, magazine 12",
+        "value": 50
+      },
+      {
+        "name": "Cheap commlink",
+        "type": "gear",
+        "effect": "communication",
+        "value": 20
+      }
+    ],
+    "equipped": {
+      "head": null,
+      "body": {
+        "name": "Kevlar jacket",
+        "bonus": "SP 7"
+      },
+      "hands": null,
+      "deck": {
+        "name": "Cyberdeck (basic)",
+        "bonus": "7 program slots"
+      }
+    },
+    "programs": [
+      "Sword (3d6 vs ICE)",
+      "Armor (-4 damage)",
+      "Eraser (+2 stealth)"
+    ],
+    "conditions": [],
+    "death_saves": 0
+  },
+  "location": {
+    "name": "Safehouse – Sector 1",
+    "node": "safehouse",
+    "danger_level": 1,
+    "notes": ""
+  },
+  "map": {
+    "nodes": [
+      {
+        "id": "safehouse",
+        "name": "Safehouse – Sector 1",
+        "type": "safehouse",
+        "x": 20,
+        "y": 70,
+        "danger": 1,
+        "discovered": true,
+        "visited": true
+      },
+      {
+        "id": "datenfluss",
+        "name": "Bar 'Dataflow' – Sector 3",
+        "type": "bar",
+        "x": 42,
+        "y": 58,
+        "danger": 2,
+        "discovered": true,
+        "visited": false
+      },
+      {
+        "id": "kiosk",
+        "name": "Kiosk 24/7 – Sector 1",
+        "type": "shop",
+        "x": 14,
+        "y": 52,
+        "danger": 1,
+        "discovered": true,
+        "visited": false
+      },
+      {
+        "id": "ripperdoc",
+        "name": "Ripperdoc 'Needle' – Sector 3",
+        "type": "ripperdoc",
+        "x": 55,
+        "y": 75,
+        "danger": 2,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "markt",
+        "name": "Rust Alley black market – Sector 4",
+        "type": "market",
+        "x": 68,
+        "y": 52,
+        "danger": 3,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "bahnhof",
+        "name": "Maglev station – Sector 2",
+        "type": "transit",
+        "x": 36,
+        "y": 35,
+        "danger": 2,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "kurogane",
+        "name": "Kurogane Tower – Sector 5",
+        "type": "corp",
+        "x": 62,
+        "y": 18,
+        "danger": 4,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "arasaka",
+        "name": "Arasaka relay – Sector 2",
+        "type": "corp",
+        "x": 22,
+        "y": 20,
+        "danger": 4,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "rostengel",
+        "name": "Rust Angels turf – Sector 6",
+        "type": "gang",
+        "x": 85,
+        "y": 72,
+        "danger": 4,
+        "discovered": false,
+        "visited": false
+      },
+      {
+        "id": "hafen",
+        "name": "Container port – Sector 7",
+        "type": "danger",
+        "x": 88,
+        "y": 30,
+        "danger": 5,
+        "discovered": false,
+        "visited": false
+      }
+    ],
+    "edges": [
+      [
+        "safehouse",
+        "kiosk"
+      ],
+      [
+        "safehouse",
+        "datenfluss"
+      ],
+      [
+        "kiosk",
+        "bahnhof"
+      ],
+      [
+        "datenfluss",
+        "bahnhof"
+      ],
+      [
+        "datenfluss",
+        "ripperdoc"
+      ],
+      [
+        "datenfluss",
+        "markt"
+      ],
+      [
+        "ripperdoc",
+        "markt"
+      ],
+      [
+        "markt",
+        "rostengel"
+      ],
+      [
+        "markt",
+        "hafen"
+      ],
+      [
+        "bahnhof",
+        "arasaka"
+      ],
+      [
+        "bahnhof",
+        "kurogane"
+      ],
+      [
+        "kurogane",
+        "hafen"
+      ]
+    ]
+  },
+  "quests": [],
+  "factions": {
+    "Kurogane_Corp": 0,
+    "Arasaka": 0,
+    "Rust_Angels": 0,
+    "Fixer_Network": 0
+  },
+  "pending_events": [],
+  "log_entries": [],
+  "available_jobs": []
+}

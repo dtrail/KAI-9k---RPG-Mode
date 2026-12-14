@@ -1,0 +1,417 @@
+
+<!DOCTYPE html>
+<html lang="{{_lang}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Ash // Cyberpunk RPG HUD & VN</title>
+    <style>
+        :root { --bg: #0b0f19; --card: #131b2e; --accent: #00ffcc; --accent2: #ff0055; --text: #e0f0ff; }
+        body { background: var(--bg); color: var(--text); font-family: 'Courier New', monospace; margin: 0; padding: 10px; }
+        h1 { font-size: 1.3rem; text-shadow: 0 0 10px var(--accent); border-bottom: 1px solid var(--accent); padding-bottom: 4px; margin-top: 0; }
+        .card { background: var(--card); border: 1px solid rgba(0,255,204,0.3); border-radius: 6px; padding: 10px; margin-bottom: 10px; box-shadow: 0 0 10px rgba(0,255,204,0.05); }
+        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
+        .sector { background: #1a2642; border: 1px solid rgba(0,255,204,0.5); padding: 8px; text-align: center; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
+        .sector:hover { background: var(--accent); color: var(--bg); font-weight: bold; }
+        .sector.locked { opacity: 0.4; cursor: not-allowed; border-color: #444; }
+        .sector.active { border: 2px solid var(--accent2); background: #26162b; }
+        button, select, input { background: var(--accent); color: var(--bg); border: none; padding: 6px 10px; font-weight: bold; border-radius: 4px; cursor: pointer; font-family: inherit; margin: 3px 0; }
+        button:hover { background: #fff; box-shadow: 0 0 8px #fff; }
+        button.secondary { background: #2a3a5a; color: var(--text); }
+        button.secondary:hover { background: #3a4a7a; }
+        .stat-row { display: flex; justify-content: space-between; margin: 3px 0; border-bottom: 1px dashed #1a2642; padding-bottom: 2px; font-size: 0.9rem; }
+        label { font-size: 0.85rem; display: block; margin: 5px 0 2px 0; }
+
+        /* Visual Novel Box */
+        .vn-container { display: flex; align-items: flex-end; margin-top: 10px; min-height: 100px; }
+        .vn-avatar { width: 60px; height: 60px; border-radius: 50%; border: 2px solid var(--accent); background: #222; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; flex-shrink: 0; }
+        .vn-dialog { background: rgba(19, 27, 46, 0.95); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin-left: 8px; flex-grow: 1; font-size: 0.85rem; }
+
+        .tabs { display: flex; gap: 5px; margin-bottom: 10px; }
+        .tab { background: #1a2642; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
+        .tab.active { background: var(--accent); color: var(--bg); font-weight: bold; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+    </style>
+</head>
+<body>
+    <h1>NEON ASH // TERMINAL v2.5</h1>
+
+    <div class="tabs">
+        <div class="tab active" onclick="switchTab('hud', this)">{{w_tab_hud}}</div>
+        
+        <div class="tab" onclick="switchTab('settings', this)">{{w_tab_settings}}</div>
+    </div>
+
+    <!-- HUD TAB -->
+    <div id="tab-hud" class="tab-content active">
+        <div class="card">
+            <h3>Status</h3>
+            <div id="stat-rows">{{w_loading_save}}</div>
+            <div class="stat-row"><span>{{w_status_label}}</span> <strong id="c-pause" style="color:var(--accent2)">–</strong></div>
+            <button onclick="togglePause()">{{w_pause_btn}}</button>
+        </div>
+
+        <div class="card" id="vn-box">
+            <h3>{{w_last_scene}}</h3>
+            <div id="vn-text" class="vn-dialog" style="margin-left:0">{{w_waiting}}</div>
+            <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <button onclick="playLatest(true)" style="font-size:0.75rem;">{{w_narrate}}</button>
+                <button onclick="stopAudio()" class="secondary" style="font-size:0.75rem;">⏹ Stop</button>
+                <label style="margin:0;"><input type="checkbox" id="auto-narrate" onchange="saveSettings(true)"> {{w_auto}}</label>
+            </div>
+            <div id="tts-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
+        </div>
+    </div>
+
+    <!-- SETTINGS TAB -->
+    <div id="tab-settings" class="tab-content">
+        <div class="card">
+            <h3>{{w_audio_title}}</h3>
+            <div style="margin-bottom:12px;">
+                <label><input type="checkbox" id="elevenlabs-sub"> {{w_eleven_sub}}</label>
+            </div>
+            <div style="margin-bottom:12px;">
+                <label>{{w_gemini_model}}</label><br>
+                <select id="tts-model-gemini" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
+                </select>
+            </div>
+            <div style="margin-bottom:12px;">
+                <label>{{w_eleven_model}}</label><br>
+                <select id="tts-model-eleven" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
+                </select>
+            </div>
+            <button onclick="loadModels(true)" class="secondary" style="font-size:0.75rem;">{{w_load_models}}</button>
+            <span id="model-status" style="font-size:0.75rem; opacity:0.8;"></span><br><br>
+            <label><input type="checkbox" id="audio-toggle" > {{w_audio_on}}</label><br><br>
+            <label>{{w_engine}}</label><br>
+            <select id="tts-engine"  style="width:100%">
+                <option value="gemini">{{w_eng_gemini}}</option>
+                <option value="elevenlabs">ElevenLabs Cloud</option>
+                <option value="edge">{{w_eng_edge}}</option>
+                <option value="azure">{{w_eng_azure}}</option>
+                <option value="local">{{w_eng_local}}</option>
+                <option value="off">{{w_off}}</option>
+            </select>
+            <div id="local-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div><br>
+            <label>{{w_gemini_key}}</label>
+            <input type="password" id="gemini-key" autocomplete="off" placeholder="{{w_gemini_key_ph}}" style="width:100%" ><br><br>
+            <label>{{w_el_key}}</label>
+            <input type="password" id="el-key" autocomplete="off" placeholder="{{w_el_key_ph}}" style="width:100%">
+            <br><br>
+            <label>{{w_azure}}</label>
+            <div style="display:flex; gap:4px;">
+              <input type="password" id="azure-key" autocomplete="off" placeholder="Azure Speech Key" style="flex:2">
+              <input type="text" id="azure-region" placeholder="westeurope" style="flex:1">
+            </div><br>
+            <h3 style="margin-top:10px;">{{w_images_title}}</h3>
+            <label><input type="checkbox" id="images-toggle"> {{w_images_on}}</label><br><br>
+            <label>{{w_image_engine}}</label><br>
+            <select id="image-engine" style="width:100%">
+                <option value="pollinations">{{w_img_poll}}</option>
+                <option value="cloudflare">{{w_img_cf}}</option>
+                <option value="gemini">{{w_img_gemini}}</option>
+            </select><br><br>
+            <label>{{w_image_style}}</label>
+            <input type="text" id="image-style" style="width:100%"><br><br>
+            <label>{{w_cf}}</label>
+            <div style="display:flex; gap:4px;">
+              <input type="text" id="cf-account" placeholder="{{w_cf_account}}" style="flex:1">
+              <input type="password" id="cf-token" autocomplete="off" placeholder="{{w_cf_token}}" style="flex:1">
+            </div><br>
+            <label>{{w_poll_token}}</label>
+            <input type="password" id="poll-token" autocomplete="off" placeholder="optional" style="width:100%"><br><br>
+            <button onclick="saveSettings()" style="background:#00bfa5;color:#000;border:none;padding:8px 16px;border-radius:4px;font-weight:bold;margin-bottom:10px;">{{w_save}}</button>
+
+            <h3 style="margin-top:15px;">{{w_voices_title}}</h3>
+            <div id="char-list" style="font-size:0.8rem; margin-bottom:8px;">{{w_loading_chars}}</div>
+            <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px;">
+              <input type="text" id="ch-name" placeholder="{{w_ch_name}}" style="flex:1; min-width:110px;">
+              <select id="ch-gender" style="background:#111; color:#fff; border:1px solid #333;">
+                <option value="male">{{w_male}}</option><option value="female">{{w_female}}</option><option value="unknown">{{w_unknown}}</option>
+              </select>
+              <input type="text" id="ch-style" placeholder="{{w_ch_style}}" style="flex:1; min-width:120px;">
+              <button onclick="saveCharacter()" style="background:#00ffcc;color:#000;">{{w_ch_save}}</button>
+            </div>
+            <button onclick="refreshVoices()" class="secondary" style="font-size:0.75rem;">{{w_el_voices}}</button>
+            <span id="voice-status" style="font-size:0.75rem; opacity:0.8;"></span>
+
+            <h3 style="margin-top:15px;">Visual Novel Mode</h3>
+            <label><input type="checkbox" id="vn-toggle"  checked> {{w_vn_on}}</label>
+        </div>
+    </div>
+
+<script>
+function switchTab(name, el) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    if (el) el.classList.add('active');
+    document.getElementById('tab-' + name).classList.add('active');
+}
+
+const GEMINI_FALLBACK = __GEMINI_FALLBACK__;
+const ELEVEN_FALLBACK = __ELEVEN_FALLBACK__;
+let settingsCache = {};
+const T = __TEXTS__;
+function fmt(s, v) { return String(s).replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)); }
+
+function fillSelect(id, models, selected) {
+    let sel = document.getElementById(id);
+    let list = models.slice();
+    // an unknown stored model (e.g. an invented name from an old version) is dropped, not kept selected
+    sel.innerHTML = list.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
+    sel.value = (selected && list.includes(selected)) ? selected : list[0];
+}
+
+async function loadModels(fromApi) {
+    let st = document.getElementById('model-status');
+    let g = GEMINI_FALLBACK, e = ELEVEN_FALLBACK;
+    if (fromApi) {
+        st.innerText = T.w_loading_models;
+        await saveSettings(true);
+        try {
+            let data = await (await fetch('/api/models')).json();
+            g = data.gemini; e = data.elevenlabs;
+            let errs = Object.entries(data.errors || {}).map(([k, v]) => k + ': ' + v);
+            st.innerText = errs.length ? ('⚠ ' + errs.join(' | ')) : '✅ ' + fmt(T.w_models_ok, {g: g.length, e: e.length});
+        } catch (err) { st.innerText = T.w_error + err; }
+    }
+    fillSelect('tts-model-gemini', g, settingsCache.gemini_model);
+    fillSelect('tts-model-eleven', e, settingsCache.eleven_model);
+    try {
+        let h = await (await fetch('/api/health')).json();
+        let ls = document.getElementById('local-status');
+        ls.innerText = (h.local_voices.length ? T.w_local_voices + h.local_voices.join(', ') : T.w_no_local)
+            + ' • ' + (h.edge_ready ? T.w_edge_ready : T.w_edge_missing)
+            + ((h.local_voices.length && h.edge_ready) ? '' : T.w_install);
+    } catch (err) {}
+}
+
+function statRow(label, value) {
+    return '<div class="stat-row"><span>' + esc(label) + ':</span> <strong>' + esc(value) + '</strong></div>';
+}
+
+async function loadData() {
+    await loadStatus();
+    await loadSettingsForm();
+}
+
+async function loadStatus() {
+    try {
+        let data = await (await fetch('/api/state')).json();
+        let p = data.player || data;   // Neon Ash saves nest the character under "player"
+        let loc = (data.location && data.location.name) || data.location;
+        let rows = '';
+        if (p.name) rows += statRow(T.w_runner, p.name + (p.archetype ? ' (' + p.archetype + ')' : ''));
+        if (p.hp !== undefined) rows += statRow('HP', p.hp + ' / ' + (p.max_hp ?? p.hp));
+        if (p.credits !== undefined) rows += statRow('Credits', p.credits + ' Cr');
+        let ess = p.essence ?? p.essenz;
+        if (ess !== undefined) rows += statRow(T.w_essence, ess + (p.max_essence ? ' / ' + p.max_essence : ''));
+        if (p.xp !== undefined) rows += statRow('XP', p.xp);
+        if (p.edge !== undefined) rows += statRow('Edge', p.edge + (p.max_edge !== undefined ? ' / ' + p.max_edge : ''));
+        if (p.ip !== undefined) rows += statRow('IP', p.ip);
+        if (p.humanity !== undefined) rows += statRow(T.w_humanity, p.humanity + (p.max_humanity ? ' / ' + p.max_humanity : ''));
+        if (p.luck && p.luck.cur !== undefined) rows += statRow(T.w_luck, p.luck.cur + ' / ' + p.luck.max);
+        if (p.armor !== undefined && p.armor !== null) {
+            let a = p.armor;
+            if (typeof a === 'object') {
+                let sp = (x) => (x && x.sp !== undefined) ? x.sp : 0;
+                a = fmt(T.w_armor_val, {h: sp(a.head), b: sp(a.body)});
+            }
+            rows += statRow(T.w_armor, a);
+        }
+        if (loc) rows += statRow(T.w_location, loc);
+        let veh = p.vehicles || data.vehicles;
+        rows += statRow(T.w_vehicle, (veh && veh.length) ? veh.join(', ') : T.w_on_foot);
+        if (data.world_time || data.world_tick !== undefined) rows += statRow(T.w_time, data.world_time || ('Tick ' + data.world_tick));
+        document.getElementById('stat-rows').innerHTML = rows || T.w_no_save;
+        let pauseEl = document.getElementById('c-pause');
+        pauseEl.innerText = data.paused ? T.w_paused : T.w_active;
+        pauseEl.style.color = data.paused ? 'var(--accent2)' : 'var(--accent)';
+    } catch (e) {
+        document.getElementById('stat-rows').innerText = T.w_save_unreadable + e;
+    }
+}
+
+async function loadSettingsForm() {
+    let sData = await (await fetch('/api/settings')).json();
+    settingsCache = sData;
+    document.getElementById('audio-toggle').checked = !!sData.audio_enabled;
+    document.getElementById('tts-engine').value = sData.tts_engine || 'gemini';
+    document.getElementById('elevenlabs-sub').checked = !!sData.elevenlabs_subscription;
+    document.getElementById('gemini-key').value = sData.gemini_api_key || "";
+    document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
+    document.getElementById('azure-key').value = sData.azure_api_key || "";
+    document.getElementById('azure-region').value = sData.azure_region || "westeurope";
+    document.getElementById('images-toggle').checked = !!sData.images_enabled;
+    document.getElementById('image-engine').value = (sData.image_engine && sData.image_engine !== 'off') ? sData.image_engine : "pollinations";
+    document.getElementById('image-style').value = sData.image_style || "";
+    document.getElementById('cf-account').value = sData.cloudflare_account_id || "";
+    document.getElementById('cf-token').value = sData.cloudflare_api_token || "";
+    document.getElementById('poll-token').value = sData.pollinations_token || "";
+    document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
+    document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
+    document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";
+    loadModels(false);
+}
+
+// --- Automatic narration: poll every 3 s, narrate scenes newer than the page load ---
+let lastSceneId = null;   // null = baseline not yet known (don't replay old scenes on load)
+let narrating = false;
+let narratePending = false;  // a new scene arrived while the previous one was still being voiced
+
+function renderScene(scene) {
+    let box = document.getElementById('vn-text');
+    let html = esc(scene.text || '').replace(/\[([^\]\n]+)\]:/g, '<b style="color:var(--accent)">[$1]:</b>').replace(/\n/g, '<br>');
+    box.innerHTML = html || T.w_empty_scene;
+}
+
+async function checkNewScene() {
+    try {
+        let data = await (await fetch('/api/latest_scene')).json();
+        if (!data.exists || !data.scene) {
+            if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
+            return;
+        }
+        let id = data.scene.id || data.scene.text;
+        if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return; }
+        if (id === lastSceneId) return;
+        lastSceneId = id;
+        renderScene(data.scene);
+        loadStatus();  // only the status rows: never overwrite what the user is typing in Settings
+        if (document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked) {
+            if (narrating) narratePending = true; else playLatest(false);
+        }
+    } catch (e) { /* server restarting - ignore */ }
+}
+setInterval(checkNewScene, 3000);
+checkNewScene();
+
+async function togglePause() {
+    await fetch('/api/toggle_pause', {method: 'POST'});
+    loadData();
+}
+
+async function saveSettings(skipLoad) {
+    let settings = {
+        audio_enabled: document.getElementById('audio-toggle').checked,
+        tts_engine: document.getElementById('tts-engine').value,
+        gemini_api_key: document.getElementById('gemini-key').value,
+        elevenlabs_api_key: document.getElementById('el-key').value,
+        // voices/elevenlabs_voices intentionally omitted: server-side merge keeps stored maps.
+        visual_novel_mode: document.getElementById('vn-toggle').checked,
+        auto_narrate: document.getElementById('auto-narrate').checked,
+        gemini_model: document.getElementById('tts-model-gemini').value,
+        eleven_model: document.getElementById('tts-model-eleven').value,
+        elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
+        azure_api_key: document.getElementById('azure-key').value,
+        azure_region: document.getElementById('azure-region').value.trim(),
+        images_enabled: document.getElementById('images-toggle').checked,
+        image_engine: document.getElementById('image-engine').value,
+        image_style: document.getElementById('image-style').value,
+        cloudflare_account_id: document.getElementById('cf-account').value.trim(),
+        cloudflare_api_token: document.getElementById('cf-token').value,
+        pollinations_token: document.getElementById('poll-token').value,
+    };
+    Object.assign(settingsCache, settings);
+    await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(settings)
+    });
+    if (!skipLoad) loadData();
+}
+
+let currentAudio = null;
+function stopAudio() {
+    if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio = null; }
+}
+async function playLatest(manual) {
+    if (narrating) return;
+    stopAudio();
+    let st = document.getElementById('tts-status');
+    narrating = true;
+    st.innerText = T.w_narrating;
+    try {
+        let res = await fetch('/api/tts_scene', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({engine: document.getElementById('tts-engine').value})
+        });
+        if (!res.ok) {
+            let err = await res.json().catch(() => ({}));
+            st.innerText = '❌ ' + T.w_tts_error + (err.detail || res.status);
+            if (manual) alert(T.w_tts_error + (err.detail || res.status));
+            return;
+        }
+        let url = URL.createObjectURL(await res.blob());
+        currentAudio = new Audio(url);
+        currentAudio.onended = () => { st.innerText = T.w_done; };
+        try {
+            await currentAudio.play();
+            st.innerText = T.w_playing;
+        } catch (e) {
+            // Browsers block autoplay until the page got one tap.
+            st.innerText = T.w_autoplay;
+        }
+    } finally {
+        narrating = false;
+        if (narratePending) { narratePending = false; playLatest(false); }
+    }
+}
+
+let allCharacters = {};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
+async function loadCharacters() {
+    try {
+        let res = await fetch('/api/characters');
+        allCharacters = await res.json();
+        let html = '';
+        for (let [key, c] of Object.entries(allCharacters)) {
+            let g = {'male':'♂ ' + T.w_male,'female':'♀ ' + T.w_female,'neutral':'⚧','unknown':'?'}[c.gender] || c.gender;
+            html += '<div style="border:1px solid #1a2642; border-radius:4px; padding:6px; margin-bottom:4px;">'
+                  + '<b>' + esc(c.name||key) + '</b> [' + esc(key) + '] · ' + esc(g)
+                  + (c.style ? ' · <i>' + esc(c.style) + '</i>' : '')
+                  + '<br><span style="opacity:0.8">Gemini: ' + esc(c.resolved_gemini_voice||'-') + ' · ElevenLabs: ' + esc(c.resolved_elevenlabs_voice||'-')
+                  + ' · Pitch ×' + esc(c.pitch_factor||1) + ' · Speed ×' + esc(c.speed||1) + '</span>'
+                  + '<br><button class="secondary" data-reset-voice="' + esc(key) + '" style="font-size:0.7rem; padding:3px 8px;">' + esc(T.w_reroll) + '</button>'
+                  + '</div>';
+        }
+        let listEl = document.getElementById('char-list');
+        listEl.innerHTML = html || T.w_no_chars;
+        listEl.querySelectorAll('[data-reset-voice]').forEach(function(btn){
+            btn.addEventListener('click', function(){ resetCharVoice(btn.getAttribute('data-reset-voice')); });
+        });
+    } catch(e) { document.getElementById('char-list').innerText = T.w_error + e; }
+}
+async function saveCharacter() {
+    let name = document.getElementById('ch-name').value.trim();
+    if (!name) { alert(T.w_enter_name); return; }
+    let body = {name: name, gender: document.getElementById('ch-gender').value, style: document.getElementById('ch-style').value.trim()};
+    let res = await fetch('/api/characters', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    let data = await res.json();
+    if (!res.ok) { alert(T.w_error + (data.detail || res.status)); return; }
+    document.getElementById('ch-name').value = ''; document.getElementById('ch-style').value = '';
+    loadCharacters();
+}
+async function resetCharVoice(key) {
+    let res = await fetch('/api/characters/reset_voices', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({key: key})});
+    if (!res.ok) { alert(T.w_reroll_error); return; }
+    loadCharacters();
+}
+async function refreshVoices() {
+    let st = document.getElementById('voice-status'); st.innerText = T.w_loading_voices;
+    await saveSettings(true);
+    let res = await fetch('/api/voices/refresh', {method:'POST'});
+    let data = await res.json().catch(()=>({}));
+    if (!res.ok) { st.innerText = T.w_error + (data.detail || res.status); return; }
+    st.innerText = '✅ ' + fmt(T.w_voices_loaded, {n: data.count});
+    loadCharacters();
+}
+
+loadData();
+loadCharacters();
+</script>
+</body>
+</html>
+    
