@@ -24,6 +24,7 @@ Both save layouts are supported: the Neon Ash layout ({"player": {...},
 """
 import argparse
 import json
+import re
 import os
 import socket
 import sys
@@ -192,30 +193,90 @@ def webui_running():
         return False
 
 
-def request_image(prompt):
-    """Ask the WebUI to paint a scene picture -> (image node | None, error text | None).
-    Returns immediately; the server generates in the background and Kai's image
-    loader waits on the URL."""
-    if not prompt.strip():
-        return None, None
+VISUALS_PATH = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
+GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "woman", "female": "woman",
+                "frau": "woman", "d": "androgynous person", "n": "androgynous person"}
+
+
+def subject_key(name):
+    return re.sub(r"[^0-9a-zäöüß]+", "_", name.strip().lower()).strip("_") or "unknown"
+
+
+def load_visuals():
+    vis = rpgpaths.load_json(VISUALS_PATH, {}) or {}
+    vis.setdefault("characters", {})
+    vis.setdefault("locations", {})
+    return vis
+
+
+def remember_looks(looks, place_look, st):
+    """--look "Name=description" / --place-look "description" -> visuals.json (kept forever)."""
+    if not looks and not place_look:
+        return
+    vis = load_visuals()
+    for spec in looks:
+        if "=" in spec:
+            name, desc = spec.split("=", 1)
+            if name.strip() and desc.strip():
+                vis["characters"].setdefault(subject_key(name), {})
+                vis["characters"][subject_key(name)].update(name=name.strip(), look=desc.strip())
+    if place_look and place_look.strip():
+        loc = st.get("location") if isinstance(st.get("location"), dict) else {"name": st.get("location")}
+        key = subject_key(str(loc.get("node") or loc.get("name") or "ort"))
+        vis["locations"].setdefault(key, {})["look"] = place_look.strip()
+    rpgpaths.save_json(VISUALS_PATH, vis)
+
+
+def images_wanted():
+    sett = rpgpaths.load_json(rpgpaths.SETTINGS_PATH, {}) or {}
+    return bool(sett.get("images_enabled")) and sett.get("image_engine", "pollinations") != "off"
+
+
+def request_visuals(items):
+    """Register pictures with the WebUI -> ({key: url}, error|None). Returns at once; the
+    server paints in the background, one at a time, each subject only once."""
+    if not items or not images_wanted():
+        return {}, None
     if not webui_running():
-        return None, "Bild übersprungen: WebUI läuft nicht (Button 'WebUI starten' im Audio-Tab)."
+        return {}, "Bilder übersprungen: WebUI läuft nicht (Button 'WebUI starten' im Audio-Tab)."
     import urllib.error
     import urllib.request
-    req = urllib.request.Request(f"{rpgpaths.WEBUI_URL}api/image", data=json.dumps({"prompt": prompt}).encode(),
+    req = urllib.request.Request(f"{rpgpaths.WEBUI_URL}api/visuals", data=json.dumps({"items": items}).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            res = json.loads(r.read())
+            return json.loads(r.read()).get("urls", {}), None
     except urllib.error.HTTPError as e:
         try:
             detail = json.loads(e.read()).get("detail")
         except ValueError:
             detail = f"HTTP {e.code}"
-        return None, f"Bild übersprungen: {detail}"
+        return {}, f"Bilder übersprungen: {detail}"
     except (OSError, ValueError) as e:
-        return None, f"Bild übersprungen: {e}"
-    return {"type": "image", "url": res["url"], "alt": prompt[:120], "aspectRatio": 1.5}, None
+        return {}, f"Bilder übersprungen: {e}"
+
+
+def location_item(st):
+    loc = st.get("location") if isinstance(st.get("location"), dict) else {"name": st.get("location")}
+    if not loc.get("name"):
+        return None
+    key = subject_key(str(loc.get("node") or loc["name"]))
+    look = load_visuals()["locations"].get(key, {}).get("look")
+    if not look:
+        node = next((n for n in (st.get("map") or {}).get("nodes") or [] if n.get("id") == loc.get("node")), {})
+        look = ", ".join(x for x in (str(loc["name"]).split(" – ")[0], node.get("type"), loc.get("notes")) if x)
+    return {"kind": "location", "key": "loc:" + key, "prompt": look}
+
+
+def portrait_item(name, tag_parts, player=None):
+    key = subject_key(name)
+    vis = load_visuals()["characters"].get(key, {})
+    look = vis.get("look") or (player or {}).get("look")
+    if not look:
+        gender = GENDER_WORDS.get((tag_parts[1] if len(tag_parts) > 1 else "").strip().lower(), "person")
+        style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
+        look = f"{gender}, {style}" if style else gender
+    return {"kind": "portrait", "key": "char:" + key, "prompt": look}
 
 
 # --------------------------------------------------------------------------
@@ -263,15 +324,58 @@ def status_card(v):
     ]}
 
 
-def tab_action(v, scene, actions, narration, interactive, image=None):
-    ch = [image] if image else []
+def vn_blocks(narration, v, urls):
+    """Visual-novel view of a tagged scene: narrator text plain, every spoken line
+    as a card with the speaker's portrait (player right, NPCs alternate left/right)."""
+    out, sides = [], {}
+    player_key = subject_key(v["name"])
+    for tag, body in scene_tags.parse_segments(narration):
+        parts = tag.split("|")
+        name = parts[0].strip()
+        if name.lower() in ("narrator", "erzähler", "erzaehler", "gm", "spielleiter"):
+            out.append(text(body, "body"))
+            continue
+        key = subject_key(name)
+        if key not in sides:
+            npcs = sum(1 for k in sides if k != player_key)
+            sides[key] = "right" if key == player_key else ("left" if npcs % 2 == 0 else "right")
+        avatar = {"type": "avatar", "name": name, "size": 64}
+        if urls.get("char:" + key):
+            avatar["imageUrl"] = urls["char:" + key]
+        out.append({"type": "card", "children": [
+            {"type": "box", "contentAlignment": "center_start" if sides[key] == "left" else "center_end",
+             "children": [avatar]},
+            {"type": "quote", "text": body, "source": name},
+        ]})
+    return out
+
+
+def scene_visual_items(st, v, narration):
+    items = []
+    loc = location_item(st)
+    if loc:
+        items.append(loc)
+    seen = set()
+    for tag, _ in scene_tags.parse_segments(narration or ""):
+        parts = tag.split("|")
+        name = parts[0].strip()
+        if name.lower() in ("narrator", "erzähler", "erzaehler", "gm", "spielleiter") or subject_key(name) in seen:
+            continue
+        seen.add(subject_key(name))
+        items.append(portrait_item(name, parts, st.get("player") if subject_key(name) == subject_key(v["name"]) else None))
+    return items
+
+
+def tab_action(v, scene, actions, narration, interactive, image=None, urls=None):
+    urls = urls or {}
+    ch = []
+    backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
+    if backdrop:
+        ch.append({"type": "image", "url": backdrop, "alt": v["location"] or "Ort", "aspectRatio": 1.5})
+    if image:
+        ch.append(image)
     if interactive and narration:
-        for tag, body in scene_tags.parse_segments(narration):
-            name = tag.split("|")[0]
-            if name.lower() == "narrator":
-                ch.append(text(body, "body"))
-            else:
-                ch.append({"type": "quote", "text": body, "source": name})
+        ch.extend(vn_blocks(narration, v, urls))
     if scene:
         ch.append(text(scene, "body", bold=bool(interactive and narration)))
     row = []
@@ -444,11 +548,23 @@ def tab_map(v):
         _, legend = mapview.grid(st)
         ch.append({"type": "list", "items": [text(x) for x in legend]})
         by_id = {n["id"]: n for n in nodes}
-        targets = [by_id[n] for n in mapview.neighbours(edges, here) if n in by_id and by_id[n].get("discovered")]
-        ch.append(text(f"Reisen ({cost} Tick{'s' if cost > 1 else ''}, {'Fahrzeug' if cost == 1 else 'zu Fuß'}):", "caption"))
+        here, between = mapview.position(st)
+        starts = list(between) if between else [here]
+        targets = []
+        for n in nodes:
+            if not n.get("discovered") or n["id"] == here:
+                continue
+            path = mapview.route(st, starts, n["id"])
+            if path:
+                legs = len(path) - 1
+                targets.append((legs * cost + (max(1, cost // 2) if between else 0), legs, n))
+        targets.sort(key=lambda t: (t[0], t[2]["name"]))
+        ch.append(text(f"Reisen ({'Fahrzeug' if cost == 1 else 'zu Fuß'}, {cost} Tick{'s' if cost > 1 else ''} pro Etappe). "
+                       f"Unterwegs kann etwas passieren – Glück hilft.", "caption"))
         if targets:
             ch.append({"type": "column", "children": [
-                button(n["name"], "travel", "outlined", data={"to": n["id"]}) for n in targets]})
+                button(f"{n['name']} · {t} Ticks" + (f" · {legs} Etappen" if legs > 1 else ""), "travel",
+                       "outlined", data={"to": n["id"]}) for t, legs, n in targets]})
         else:
             ch.append(text("Von hier führt kein bekannter Weg weiter.", "caption", color="secondary"))
         return ch
@@ -496,10 +612,10 @@ def write_latest_scene(narration, v):
     return scene
 
 
-def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, interactive=False, image=None):
+def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, interactive=False, image=None, urls=None):
     v = view(st)
     tabs = [
-        ("⚡ Aktion", tab_action(v, scene, actions or [], narration, interactive, image)),
+        ("⚡ Aktion", tab_action(v, scene, actions or [], narration, interactive, image, urls)),
         ("🧬 Charakter", tab_character(v)),
         ("🎒 Inventar", tab_inventory(v)),
         ("📜 Quests", tab_quests(v)),
@@ -533,7 +649,9 @@ def main(argv=None):
     p.add_argument("--alert", action="append", default=[])
     p.add_argument("--tab", default=None)
     p.add_argument("--interactive", action="store_true")
-    p.add_argument("--image", default="", help="Bildbeschreibung (englisch) für ein Szenenbild")
+    p.add_argument("--image", default="", help="extra scene picture (short English description)")
+    p.add_argument("--look", action="append", default=[], help='"Name=English appearance" (portrait, saved once)')
+    p.add_argument("--place-look", default="", help="English description of the current place (backdrop, saved once)")
     p.add_argument("--check", action="store_true")
     a = p.parse_args(argv)
 
@@ -568,15 +686,22 @@ def main(argv=None):
     if narration:
         write_latest_scene(narration, view(st))
 
-    image, image_err = request_image(a.image)
-    if image_err:
-        alerts.append(alert(image_err, "Szenenbild", "info"))
+    remember_looks(a.look, a.place_look, st)
+    items = scene_visual_items(st, view(st), narration)
+    if a.image.strip():
+        items.append({"kind": "scene", "key": a.image.strip()[:600], "prompt": a.image.strip()})
+    urls, image_err = request_visuals(items)
+    image = None
+    if a.image.strip() and urls.get(a.image.strip()[:600]):
+        image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
+    if image_err and (a.image.strip() or a.interactive):
+        alerts.append(alert(image_err, "Bilder", "info"))
     if guard_findings:
         alerts.append(alert("Der Spielcode wurde während des Spiels verändert und automatisch "
                             "wiederhergestellt: " + "; ".join(guard_findings),
                             "Code-Schutz", "error"))
     try:
-        hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image)
+        hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image, urls)
     except Exception as e:  # an odd save must never cost the player the HUD
         alerts.append(alert(f"HUD-Fehler ({type(e).__name__}: {e}). Notfall-HUD angezeigt.", "HUD", "error"))
         hud = fallback_hud(alerts, a.scene, actions)

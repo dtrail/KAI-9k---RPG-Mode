@@ -9,7 +9,8 @@
     python3 /root/rpg/engine.py upgrade "<Skill>"            # spend IP (rules.md §10)
     python3 /root/rpg/engine.py pause|unpause|toggle         # HUD event toggle_pause
     python3 /root/rpg/engine.py discover "<Ort>"             # reveal a map node (fog of war)
-    python3 /root/rpg/engine.py travel "<Ort>"               # move along a map edge, ticks pass
+    python3 /root/rpg/engine.py travel "<Ort>" [--foot]      # ONLY on the player's own wish: route over
+                                                             # known places, travel events (LUCK helps)
 
 Saves with "ruleset": "neon_ash_red" use 1d10 (Cyberpunk-RED-style); older saves keep 2d6.
 """
@@ -19,6 +20,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mapview  # noqa: E402
 import rpgpaths  # noqa: E402
 
 STATE_PATH = rpgpaths.STATE_PATH
@@ -345,34 +347,103 @@ def discover(ref):
     print(f"Entdeckt: {node['name']}")
 
 
-def travel(target):
+TRAVEL_EVENTS = [  # (max total, title, hint for the GM) ; total = 1d10 + LUCK/2
+    (3, "Hinterhalt", "Scavs oder Gang wollen Beute – Kampf oder Flucht (Athletik/Fahren)."),
+    (5, "Kontrolle", "Polizei- oder Konzern-Checkpoint: ID, Bestechen, Überreden oder Ärger."),
+    (7, "Gang-Revier", "Man kreuzt fremdes Revier: Wegzoll, Einschüchtern oder Umweg."),
+    (8, "Drohnen-Scan / Sperre", "Verzögerung: +1 Tick, Heimlichkeit oder warten."),
+    (9, "Unfall / Hindernis", "Einsturz, Stau, Feuer: Umweg, Athletik oder Fahren."),
+    (11, "Straßenkontakt", "Gerücht oder Kontakt: evtl. neuen Ort entdecken (engine.py discover)."),
+    (99, "Glücksfund", "Etwas Nützliches: Credits, Item oder eine wertvolle Info."),
+]
+
+
+def travel_event(p, danger, vehicle):
+    """Roll whether something happens on one leg -> (event | None, roll text)."""
+    luck = _int((p.get("stats") or {}).get("LUCK"), 0)
+    bonus = luck // 2
+    die = random.randint(1, 10)
+    limit = danger + 3 + (1 if vehicle else 0)
+    txt = f"Reisewurf 1W10 [{die}] + Glück {bonus} = {die + bonus} (Ereignis bei ≤ {limit})"
+    if die + bonus > limit:
+        return None, txt
+    kind = random.randint(1, 10) + bonus
+    title, hint = next((t, h) for mx, t, h in TRAVEL_EVENTS if kind <= mx)
+    return {"title": title, "hint": hint, "roll": kind}, txt + f" → EREIGNIS (Art {kind}: {title})"
+
+
+def travel(target, on_foot=False):
+    """Only ever called for the player's OWN travel decision (rules.md: never move the
+    player automatically). Walks the route leg by leg; an event stops the trip."""
     state = _need_state()
     p = _player(state)
-    cost = 1 if p.get("vehicles") or state.get("vehicles") else 2
-    nodes = (state.get("map") or {}).get("nodes")
-    if nodes:
-        node = find_node(state, target)
-        here = (state.get("location") or {}).get("node") if isinstance(state.get("location"), dict) else None
-        if not node or not node.get("discovered"):
-            print(f"Unbekanntes Ziel: {target}. Erst entdecken (engine.py discover).")
-            return
-        if here and node["id"] != here and node["id"] not in neighbours(state, here):
-            reachable = [find_node(state, n)["name"] for n in neighbours(state, here)
-                         if find_node(state, n) and find_node(state, n).get("discovered")]
-            print(f"Keine direkte Verbindung von hier nach {node['name']}. Erreichbar: {', '.join(reachable) or '–'}")
-            return
-        node["visited"] = True
-        state["location"] = {"name": node["name"], "node": node["id"], "danger_level": node.get("danger", 1), "notes": ""}
-        target = node["name"]
-    else:
-        known = state.get("discovered_sectors") or []
-        if known and target not in known:
-            print(f"Unbekannter Sektor: {target}")
-            return
-        if isinstance(state.get("location"), dict):
-            state["location"] = {"name": target, "danger_level": state["location"].get("danger_level", 1), "notes": ""}
+    vehicle = bool(p.get("vehicles") or state.get("vehicles")) and not on_foot
+    cost = 1 if vehicle else 2
+    if not (state.get("map") or {}).get("nodes"):
+        return travel_simple(state, target, cost)
+    node = find_node(state, target)
+    if not node or not node.get("discovered"):
+        print(f"Unbekanntes Ziel: {target}. Erst entdecken (engine.py discover).")
+        return
+    here, between = mapview.position(state)
+    if here == node["id"]:
+        print(f"Schon da: {node['name']}.")
+        return
+    path = mapview.route(state, list(between) if between else [here], node["id"])
+    if not path:
+        print(f"Kein bekannter Weg nach {node['name']}. Erst Zwischenorte entdecken.")
+        return
+    lines, ticks = [], 0
+    start = path[0]
+    if between:  # half a road already behind us
+        ticks += max(1, cost // 2)
+        lines.append(f"Restweg bis {find_node(state, start)['name']}: {max(1, cost // 2)} Tick(s)")
+    legs = list(zip(path, path[1:]))
+    stop = None
+    for i, (a, b) in enumerate(legs):
+        na, nb = find_node(state, a), find_node(state, b)
+        ev, roll = travel_event(p, max(_int(na.get("danger"), 1), _int(nb.get("danger"), 1)), vehicle)
+        lines.append(f"{na['name']} → {nb['name']}: {roll}")
+        if ev:
+            stop = (i, a, b, ev)
+            break
+        ticks += cost
+        nb["visited"] = True
+    if stop:
+        i, a, b, ev = stop
+        na, nb = find_node(state, a), find_node(state, b)
+        danger = max(_int(na.get("danger"), 1), _int(nb.get("danger"), 1))
+        if i == 0:
+            ticks += max(1, cost // 2)
+            where = f"unterwegs zwischen {na['name']} und {nb['name']}"
+            state["location"] = {"name": f"Unterwegs: {na['name'].split(' – ')[0]} ↔ {nb['name'].split(' – ')[0]}",
+                                 "node": None, "between": [a, b], "danger_level": danger, "notes": ""}
         else:
-            state["location"] = target
+            where = f"aufgehalten in {na['name']}"
+            state["location"] = {"name": na["name"], "node": a, "danger_level": _int(na.get("danger"), 1), "notes": ""}
+        state.setdefault("pending_events", []).append(
+            f"Reise nach {node['name']} unterbrochen – {ev['title']} ({where}). {ev['hint']}")
+        result = (f"UNTERBROCHEN: {ev['title']} – {where}. Ziel {node['name']} NICHT erreicht. "
+                  f"Weiterreise nur, wenn der Spieler es will.")
+    else:
+        state["location"] = {"name": node["name"], "node": node["id"], "danger_level": _int(node.get("danger"), 1), "notes": ""}
+        result = f"Angekommen: {node['name']}"
+    state["world_tick"] = state.get("world_tick", 0) + ticks
+    save_state(state)
+    print("\n".join(lines + [f"{result} (+{ticks} Ticks, jetzt Tick {state['world_tick']}, "
+                              f"{'Fahrzeug' if vehicle else 'zu Fuß'})"]))
+
+
+def travel_simple(state, target, cost):
+    """Old saves without a map: free-text sectors."""
+    known = state.get("discovered_sectors") or []
+    if known and target not in known:
+        print(f"Unbekannter Sektor: {target}")
+        return
+    if isinstance(state.get("location"), dict):
+        state["location"] = {"name": target, "danger_level": state["location"].get("danger_level", 1), "notes": ""}
+    else:
+        state["location"] = target
     state["world_tick"] = state.get("world_tick", 0) + cost
     save_state(state)
     print(f"Gereist nach {target} (+{cost} Ticks, jetzt Tick {state['world_tick']})")
@@ -409,7 +480,7 @@ def main(args):
     elif cmd == "discover" and a:
         discover(a[0])
     elif cmd == "travel" and a:
-        travel(a[0])
+        travel(a[0], on_foot="--foot" in a)
     else:
         print(__doc__)
 

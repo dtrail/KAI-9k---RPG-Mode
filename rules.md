@@ -7,6 +7,7 @@
 > - `python3 /root/rpg/engine.py damage <Würfel> [Ort]` – Schaden gegen den Spieler (Rüstung, Abnutzung, Wunden)
 > - `python3 /root/rpg/engine.py deathsave` – Todesrettungswurf
 > - `python3 /root/rpg/engine.py heal <HP>` · `luck <Punkte>` · `upgrade "<Skill>"` · `humanity <Verlust>`
+> - `python3 /root/rpg/engine.py travel "<Ort>" [--foot]` – NUR auf Wunsch des Spielers: Route, Ticks, Reisewürfe
 
 ## 1. Attribute (2–8, Startwerte typischerweise 4–7)
 | Kürzel | Attribut | Wofür |
@@ -92,9 +93,14 @@ Der Pool hat so viele Punkte wie der LUCK-Wert. **Vor** einer Probe kann der Spi
 - **Interface steigern:** neue Stufe × 60 IP.
 - Attribute steigen nicht durch IP (nur durch Cyberware oder Story-Ereignisse).
 
-## 11. Bewegung & Zeit in der Stadt
-- **Kampfrunde:** 3 Sekunden. **Szene:** eine zusammenhängende Situation.
-- **Reisen zwischen Orten:** zu Fuß 2 Ticks, mit Fahrzeug 1 Tick (höheres Risiko, von Drohnen/Patrouillen gescannt zu werden).
+## 11. Bewegung, Reisen & Zeit
+- **Kampfrunde:** 3 Sekunden. **Szene:** eine zusammenhängende Situation. **Tick:** Zeiteinheit der Welt (Reisen, Heartbeat).
+- **GOLDENE REGEL: Der Spielercharakter wird NIEMALS automatisch an einen anderen Ort bewegt.** Weder vom GM noch vom Heartbeat noch durch Ereignisse. Ortswechsel passieren nur, wenn der Spieler es selbst entscheidet (Reise-Button im HUD oder ausdrücklicher Wunsch). NPCs können den Spieler bitten, drängen oder bedrohen – gehen muss er selbst.
+- **Reisekosten pro Etappe** (eine Verbindung auf der Karte): **zu Fuß 2 Ticks, mit Fahrzeug 1 Tick** (Fahrzeug: höheres Risiko, gescannt zu werden).
+- **Route:** Reisen geht zu jedem **entdeckten** Ort, der über entdeckte Orte erreichbar ist; die Route führt Etappe für Etappe über die Zwischenorte.
+- **Reisewurf pro Etappe:** 1W10 + ⌊LUCK ÷ 2⌋. Ist das Ergebnis **≤ Gefahr + 3** (Gefahr = höhere Gefahrenstufe der beiden Orte, +1 mit Fahrzeug), passiert unterwegs etwas. Viel Glück = seltener Ärger.
+- **Art des Ereignisses:** 1W10 + ⌊LUCK ÷ 2⌋ — **≤3** Hinterhalt · **4–5** Polizei-/Konzernkontrolle · **6–7** Gang-Revier · **8** Drohnen-Scan / Sperre (+1 Tick) · **9** Unfall / Hindernis · **10–11** Straßenkontakt / Gerücht (evtl. neuer Ort) · **12+** Glücksfund.
+- **Ein Ereignis unterbricht die Reise:** Auf der ersten Etappe steht der Charakter **unterwegs** zwischen zwei Orten; später wird er am **zuletzt erreichten Zwischenort** aufgehalten. Das Ziel ist NICHT erreicht. Der GM spielt das Ereignis aus; weiter geht es nur, wenn der Spieler wieder reisen will (von unterwegs: halbe Etappe).
 - **Flucht / Verfolgung:** Athletik bzw. Fahren gegen den Verfolger (vergleichende Probe).
 
 ## 12. Wirtschaft
@@ -107,4 +113,4 @@ Der Pool hat so viele Punkte wie der LUCK-Wert. **Vor** einer Probe kann der Spi
 Solange `"paused": false`, prüft der Heartbeat Fristen und würfelt Zufallsereignisse nach der Gefahrenstufe des Orts (`danger_level` 1–5). Ereignisse landen in `pending_events` und werden in die nächste Szene eingewoben.
 
 ## 14. Karte (Fog of War)
-Orte stehen in `state.json` unter `map.nodes` (Name, Typ, Position x/y, `discovered`, `visited`), Verbindungen unter `map.edges`. Unentdeckte Orte sind im HUD verborgen. Ein Ort wird **entdeckt**, wenn der Spieler davon erfährt (Gerücht, Job, Karte gekauft, in Sichtweite) → `engine.py discover "<Ort>"`. Reisen geht nur zu entdeckten, verbundenen Orten → `engine.py travel "<Ort>"`.
+Orte stehen in `state.json` unter `map.nodes` (Name, Typ, Position x/y, `discovered`, `visited`), Verbindungen unter `map.edges`. Unentdeckte Orte sind im HUD verborgen. Ein Ort wird **entdeckt**, wenn der Spieler davon erfährt (Gerücht, Job, Karte gekauft, in Sichtweite) → `engine.py discover "<Ort>"`. Reisen geht nur über entdeckte Orte → `engine.py travel "<Ort>"` (siehe §11).

@@ -27,6 +27,7 @@ KAI_TYPES = {
     "alert": {"message", "title", "severity"}, "chip_group": {"chips", "selection"},
     "tabs": {"tabs", "selectedIndex"}, "quote": {"text", "source"},
     "image": {"url", "alt", "height", "aspectRatio"},
+    "box": {"children", "contentAlignment"}, "avatar": {"name", "imageUrl", "size"},
     "list": {"items", "ordered"}, "table": {"headers", "rows"}, "badge": {"value", "color"},
 }
 ACTIONS = {"callback": {"event", "data", "collectFrom"}, "open_url": {"url"}, "copy_to_clipboard": {"text"}}
@@ -216,7 +217,7 @@ class ServerTests(unittest.TestCase):
             res = self.client.post("/api/tts_scene", json={"engine": "gemini"})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.content[:4], b"RIFF")
-        self.assertEqual(len(sent), 3)  # narrator, Mira, narrator again
+        self.assertEqual(len(sent), 1)  # narrator + Mira + narrator = one 2-speaker request
         payload = json.loads(sent[0].data)
         self.assertEqual(set(payload["generationConfig"]), {"responseModalities", "speechConfig"})
         self.assertNotIn("speech_metadata", json.dumps(payload))
@@ -399,16 +400,43 @@ class RedRulesTests(unittest.TestCase):
         self.assertEqual(self.p()["skills"]["Pistole"], 4)
         self.assertEqual(self.p()["ip"], 20)
 
-    def test_fog_of_war_travel(self):
+    def test_fog_of_war_travel_over_known_places(self):
         self.assertIn("Erst entdecken", self.run_engine("travel", "markt"))
         self.assertIn("Entdeckt", self.run_engine("discover", "Schwarzmarkt"))
-        self.assertIn("Keine direkte Verbindung", self.run_engine("travel", "markt"))
-        self.assertIn("Gereist", self.run_engine("travel", "datenfluss"))
-        self.assertIn("Gereist", self.run_engine("travel", "markt"))
+        with mock.patch("random.randint", return_value=10):  # no travel events
+            out = self.run_engine("travel", "markt")
+        self.assertIn("Angekommen", out)
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
         self.assertEqual(st["location"]["node"], "markt")
-        self.assertEqual(st["location"]["danger_level"], 3)
-        self.assertEqual(st["world_tick"], 4)
+        self.assertEqual(st["world_tick"], 4)  # 2 legs on foot
+
+    def test_travel_event_stops_at_place_between(self):
+        self.run_engine("discover", "Schwarzmarkt")
+        # leg 1: 9+2 > 4 no event; leg 2: 1+2 <= 6 event, kind 3+2=5 -> Kontrolle
+        with mock.patch("random.randint", side_effect=[9, 1, 3]):
+            out = self.run_engine("travel", "markt")
+        self.assertIn("UNTERBROCHEN: Kontrolle", out)
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertEqual(st["location"]["node"], "datenfluss")
+        self.assertTrue(any("Kontrolle" in e for e in st["pending_events"]))
+
+    def test_travel_event_on_first_leg_leaves_player_on_the_road(self):
+        with mock.patch("random.randint", side_effect=[1, 10]):  # event, kind 12 -> Glücksfund
+            out = self.run_engine("travel", "datenfluss")
+        self.assertIn("Glücksfund", out)
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertEqual(st["location"]["between"], ["safehouse", "datenfluss"])
+        self.assertEqual(st["world_tick"], 1)
+        with mock.patch("random.randint", return_value=10):
+            self.assertIn("Angekommen", self.run_engine("travel", "datenfluss"))
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["world_tick"], 2)
+
+    def test_luck_lowers_event_chance(self):
+        p = {"stats": {"LUCK": 8}}
+        with mock.patch("random.randint", return_value=1):
+            self.assertIsNone(self.engine.travel_event(p, 1, False)[0])  # 1+4 > 4
+        with mock.patch("random.randint", return_value=1):
+            self.assertIsNotNone(self.engine.travel_event({"stats": {"LUCK": 2}}, 1, False)[0])
 
     def test_init_from_template_never_overwrites(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, {"mine": True})
@@ -443,7 +471,7 @@ class MapTests(unittest.TestCase):
             tab = hud.build_hud(self.st)["children"][-1]["tabs"][4]["children"]
         self.assertEqual(tab[1]["type"], "table")
         buttons = [b["label"] for c in tab if c["type"] == "column" for b in c["children"]]
-        self.assertEqual(sorted(buttons), ["Bar 'Datenfluss' – Sektor 3", "Kiosk 24/7 – Sektor 1"])
+        self.assertEqual(sorted(buttons), ["Bar 'Datenfluss' – Sektor 3 · 2 Ticks", "Kiosk 24/7 – Sektor 1 · 2 Ticks"])
         with mock.patch.object(hud, "webui_running", return_value=True):
             tab = hud.build_hud(self.st)["children"][-1]["tabs"][4]["children"]
         self.assertEqual(tab[1]["type"], "image")
@@ -495,8 +523,8 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(r.content[:4], b"RIFF")
         self.assertEqual(sent[0].full_url, "https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1")
         self.assertEqual(sent[0].headers["Ocp-apim-subscription-key"], "az")
-        mira = sent[1].data.decode()
-        voice = mira.split('voice name="')[1].split('"')[0]
+        self.assertEqual(len(sent), 1)  # whole scene in one SSML request
+        voice = sent[0].data.decode().split('voice name="')[2].split('"')[0]  # 2nd voice = Mira
         self.assertEqual(self.providers.neural_voices("azure")[voice], "female")
 
     def test_local_and_edge_without_install_give_hint(self):
@@ -506,19 +534,9 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 400, r.text)
                 self.assertIn("install_local_tts.sh", r.json()["detail"])
 
-    def test_image_register_and_lazy_fetch(self):
-        self.client.post("/api/settings", json={"image_engine": "off"})
-        self.assertEqual(self.client.post("/api/image", json={"prompt": "x"}).status_code, 400)
-        self.client.post("/api/settings", json={"image_engine": "pollinations"})
-        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
-        with mock.patch.dict(self.providers.GENERATORS, {"pollinations": lambda p, s: png}), \
-                mock.patch.object(self.providers, "prefetch_image", lambda *a: None):
-            res = self.client.post("/api/image", json={"prompt": "neon bar"}).json()
-            self.assertTrue(res["url"].endswith("/img/" + res["id"]))
-            r = self.client.get("/img/" + res["id"])
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.headers["content-type"], "image/png")
+    def test_bad_image_ids_rejected(self):
         self.assertEqual(self.client.get("/img/../../etc").status_code, 404)
+        self.assertEqual(self.client.get("/img/0123456789abcdef").status_code, 404)
 
     def test_pollinations_retries_after_rate_limit(self):
         err = self.providers.ProviderError(402, "Pollinations: HTTP 402 Free limit reached. Retry after 3s")
@@ -575,3 +593,132 @@ class SaveGuardTests(unittest.TestCase):
             rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
             hud.main(["--scene", "y"])
         self.assertIn("Notfall-HUD", o.getvalue())
+
+
+class VisualNovelTests(unittest.TestCase):
+    NARR = ('[Erzähler]: Regen trommelt.\n[Mira|w|kühl]: "Du bist spät."\n[Name]: "Stau."\n'
+            '[Dex|m]: "Ruhe."\n[Erzähler]: Stille.')
+
+    def setUp(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        for f in (hud.VISUALS_PATH, rpgpaths.SETTINGS_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def test_vn_cards_sides_and_portraits(self):
+        v = hud.view(red_state())
+        urls = {"char:mira": "http://x/img/1"}
+        blocks = hud.vn_blocks(self.NARR, v, urls)
+        kinds = [b["type"] for b in blocks]
+        self.assertEqual(kinds, ["text", "card", "card", "card", "text"])
+        side = lambda b: b["children"][0]["contentAlignment"]
+        self.assertEqual([side(b) for b in blocks[1:4]], ["center_start", "center_end", "center_end"])
+        self.assertEqual(blocks[1]["children"][0]["children"][0]["imageUrl"], "http://x/img/1")
+        self.assertNotIn("imageUrl", blocks[3]["children"][0]["children"][0])  # no picture -> initials
+        self.assertEqual(blocks[1]["children"][1]["source"], "Mira")
+
+    def test_visual_items_reuse_looks(self):
+        st = red_state()
+        hud.remember_looks(["Mira=woman, silver undercut"], "rusty safehouse, bunk bed", st)
+        items = hud.scene_visual_items(st, hud.view(st), self.NARR)
+        by = {i["key"]: i for i in items}
+        self.assertEqual(by["loc:safehouse"]["prompt"], "rusty safehouse, bunk bed")
+        self.assertEqual(by["char:mira"]["prompt"], "woman, silver undercut")
+        self.assertEqual(by["char:dex"]["prompt"], "man")
+        self.assertEqual(len(items), 4)  # place + Mira + player + Dex
+
+    def test_images_off_means_no_requests(self):
+        with mock.patch.object(hud, "webui_running", return_value=True), \
+                mock.patch("urllib.request.urlopen") as op:
+            self.assertEqual(hud.request_visuals([{"kind": "portrait", "key": "a", "prompt": "b"}]), ({}, None))
+        op.assert_not_called()
+
+
+class ImageLibraryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        import server
+        import providers
+        cls.providers = providers
+        cls.client = TestClient(server.app)
+
+    def test_subject_painted_once_and_reused(self):
+        shutil.rmtree(self.providers.IMAGE_DIR, ignore_errors=True)
+        self.client.post("/api/settings", json={"images_enabled": True, "image_engine": "pollinations"})
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        calls = []
+        gen = lambda p, s, w, h: calls.append((p, w, h)) or png
+        with mock.patch.dict(self.providers.GENERATORS, {"pollinations": gen}):
+            items = [{"kind": "portrait", "key": "char:mira", "prompt": "woman"}]
+            u1 = self.client.post("/api/visuals", json={"items": items}).json()["urls"]["char:mira"]
+            self.assertEqual(self.client.get(u1.split("8000")[-1] if "8000" in u1 else "/img/" + u1.rsplit("/", 1)[1]).status_code, 200)
+            items[0]["prompt"] = "a woman described differently"
+            u2 = self.client.post("/api/visuals", json={"items": items}).json()["urls"]["char:mira"]
+            self.client.get("/img/" + u2.rsplit("/", 1)[1])
+        self.assertEqual(u1, u2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:], (512, 512))
+        self.assertIn("portrait", calls[0][0])
+
+    def test_switch_off(self):
+        self.client.post("/api/settings", json={"images_enabled": False})
+        r = self.client.post("/api/visuals", json={"items": [{"kind": "portrait", "key": "x", "prompt": "y"}]})
+        self.assertEqual(r.status_code, 400)
+
+
+class CheapTtsTests(unittest.TestCase):
+    def test_gemini_groups_max_two_speakers(self):
+        import server
+        items = [("Narrator", "Kore", "", "a"), ("Mira", "Zephyr", "", "b"), ("Narrator", "Kore", "", "c"),
+                 ("Dex", "Charon", "", "d"), ("Narrator", "Kore", "", "e")]
+        groups = server.gemini_groups(items)
+        self.assertEqual([[g[0] for g in grp] for grp in groups], [["Narrator", "Mira", "Narrator"], ["Dex", "Narrator"]])
+
+    def test_gemini_multi_speaker_payload(self):
+        import server
+        sent = []
+        pcm = base64.b64encode(b"\x00\x01" * 10).decode()
+        def fake(req, timeout=60):
+            sent.append(json.loads(req.data))
+            return json.dumps({"candidates": [{"content": {"parts": [{"inlineData": {
+                "mimeType": "audio/L16;codec=pcm;rate=24000", "data": pcm}}]}}]}).encode(), "application/json"
+        with mock.patch.object(server, "_http_json", fake):
+            server.call_gemini_multi([("Narrator", "Kore", "", "a"), ("Mira", "Zephyr", "kühl", "b")], "k")
+        cfg = sent[0]["generationConfig"]["speechConfig"]["multiSpeakerVoiceConfig"]["speakerVoiceConfigs"]
+        self.assertEqual([c["speaker"] for c in cfg], ["Narrator", "Mira"])
+        self.assertIn("Mira: (kühl) b", sent[0]["contents"][0]["parts"][0]["text"])
+
+    def test_azure_scene_is_one_request(self):
+        import providers
+        import wave
+        sent = []
+        def fake(req, label, timeout=120):
+            sent.append(req.data.decode())
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\x00\x00" * 10)
+            return buf.getvalue()
+        with mock.patch.object(providers, "_http", fake):
+            providers.azure_tts_scene([("a", "de-DE-ConradNeural", 1.0, ""), ("b", "de-DE-KatjaNeural", 1.03, "wütend")], "k", "r")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0].count("<voice "), 2)
+        self.assertIn('style="angry"', sent[0])
+
+
+class ImageRetryTests(unittest.TestCase):
+    def test_busy_provider_is_retried_by_worker(self):
+        import providers
+        shutil.rmtree(providers.IMAGE_DIR, ignore_errors=True)
+        sett = {"images_enabled": True, "image_engine": "pollinations"}
+        png = b"\x89PNG\r\n\x1a\n" + b"1" * 20
+        busy = providers.ProviderError(503, "busy")
+        gen = mock.Mock(side_effect=[busy, png])
+        with mock.patch.dict(providers.GENERATORS, {"pollinations": gen}), \
+                mock.patch.object(providers, "RETRY_PAUSE", 0), \
+                mock.patch.object(providers, "_settings_loader", lambda: sett):
+            iid = providers.register("location", "loc:test", "alley", sett)
+            providers.enqueue(iid)
+            got = providers.wait_for(iid, timeout=10)
+        self.assertIsNotNone(got)
+        self.assertEqual(gen.call_count, 2)

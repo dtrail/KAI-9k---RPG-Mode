@@ -39,7 +39,8 @@ DEFAULT_SETTINGS = {
     "tts_engine": "gemini",  # 'gemini', 'elevenlabs', 'edge', 'azure', 'local', 'off'
     "azure_api_key": "",
     "azure_region": "westeurope",
-    "image_engine": "off",  # 'pollinations', 'cloudflare', 'gemini', 'off'
+    "images_enabled": False,
+    "image_engine": "pollinations",  # 'pollinations', 'cloudflare', 'gemini', 'off'
     "image_style": providers.DEFAULT_IMAGE_STYLE,
     "cloudflare_account_id": "",
     "cloudflare_api_token": "",
@@ -649,6 +650,57 @@ def _http_json(req, timeout=60):
         raise HTTPException(status_code=502, detail=f"Netzwerkfehler: {e.reason}")
 
 
+def gemini_groups(items):
+    """Split [(label, voice, style, text)] into runs with at most 2 different speakers:
+    Gemini TTS can voice 2 speakers in ONE request (saves daily request quota)."""
+    groups, cur, names = [], [], []
+    for it in items:
+        if it[0] not in names and len(names) == 2:
+            groups.append(cur)
+            cur, names = [], []
+        if it[0] not in names:
+            names.append(it[0])
+        cur.append(it)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def call_gemini_multi(group, api_key: str, model: str = GEMINI_TTS_MODELS[0]):
+    """One request for a run with 1-2 speakers -> (pcm, rate). Styles go into the line text."""
+    speakers = []
+    for label, voice, _s, _t in group:
+        if label not in [x[0] for x in speakers]:
+            speakers.append((label, voice))
+    if len(speakers) == 1:
+        label, voice, style, _ = group[0]
+        return call_gemini_tts(" ".join(t for *_x, t in group), voice, api_key, model, style)
+    lines = "\n".join(f"{label}: {f'({style}) ' if style else ''}{t}" for label, _v, style, t in group)
+    prompt = f"TTS the following conversation between {speakers[0][0]} and {speakers[1][0]}:\n{lines}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"multiSpeakerVoiceConfig": {
+            "speakerVoiceConfigs": [{"speaker": label, "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+                                    for label, voice in speakers]}}},
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='-._')}:generateContent"
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
+    return _gemini_audio(json.loads(_http_json(req)[0]))
+
+
+def _gemini_audio(j):
+    for pt in (j.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
+        inline = pt.get("inlineData") or {}
+        mime = inline.get("mimeType", "")
+        if inline.get("data") and mime.startswith("audio/"):
+            m = re.search(r"rate=(\d+)", mime)
+            return strip_wav_header(base64.b64decode(inline["data"])), int(m.group(1)) if m else 24000
+    err = (j.get("error") or {}).get("message") or json.dumps(j)[:300]
+    raise HTTPException(status_code=502, detail=f"Gemini TTS lieferte kein Audio: {err}")
+
+
 def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = GEMINI_TTS_MODELS[0], style: str = ""):
     """Gemini TTS -> (raw PCM16 mono bytes, sample_rate).
 
@@ -669,15 +721,7 @@ def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = GEMIN
         url, data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
     raw, _ctype = _http_json(req)
-    j = json.loads(raw)
-    for pt in (j.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
-        inline = pt.get("inlineData") or {}
-        mime = inline.get("mimeType", "")
-        if inline.get("data") and mime.startswith("audio/"):
-            m = re.search(r"rate=(\d+)", mime)
-            return strip_wav_header(base64.b64decode(inline["data"])), int(m.group(1)) if m else 24000
-    err = (j.get("error") or {}).get("message") or json.dumps(j)[:300]
-    raise HTTPException(status_code=502, detail=f"Gemini TTS lieferte kein Audio: {err}")
+    return _gemini_audio(json.loads(raw))
 
 
 def call_elevenlabs_tts(text: str, voice_id: str, api_key: str, model_id: str = "eleven_multilingual_v2", voice_settings=None) -> bytes:
@@ -818,9 +862,9 @@ def get_index():
               <input type="text" id="azure-region" placeholder="westeurope" style="flex:1">
             </div><br>
             <h3 style="margin-top:10px;">Szenenbilder</h3>
+            <label><input type="checkbox" id="images-toggle"> Bilder aktivieren (Porträts, Orte, Szenen)</label><br><br>
             <label>Bild-Engine:</label><br>
             <select id="image-engine" style="width:100%">
-                <option value="off">Aus</option>
                 <option value="pollinations">Pollinations (gratis, ohne Key, mit Wasserzeichen)</option>
                 <option value="cloudflare">Cloudflare Workers AI FLUX (Gratis-Kontingent pro Tag)</option>
                 <option value="gemini">Gemini Bild (Gemini Key, Free Tier nicht garantiert)</option>
@@ -937,7 +981,8 @@ async function loadData() {
     document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
     document.getElementById('azure-key').value = sData.azure_api_key || "";
     document.getElementById('azure-region').value = sData.azure_region || "westeurope";
-    document.getElementById('image-engine').value = sData.image_engine || "off";
+    document.getElementById('images-toggle').checked = !!sData.images_enabled;
+    document.getElementById('image-engine').value = (sData.image_engine && sData.image_engine !== 'off') ? sData.image_engine : "pollinations";
     document.getElementById('image-style').value = sData.image_style || "";
     document.getElementById('cf-account').value = sData.cloudflare_account_id || "";
     document.getElementById('cf-token').value = sData.cloudflare_api_token || "";
@@ -995,6 +1040,7 @@ async function saveSettings(skipLoad) {
         elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
         azure_api_key: document.getElementById('azure-key').value,
         azure_region: document.getElementById('azure-region').value.trim(),
+        images_enabled: document.getElementById('images-toggle').checked,
         image_engine: document.getElementById('image-engine').value,
         image_style: document.getElementById('image-style').value,
         cloudflare_account_id: document.getElementById('cf-account').value.trim(),
@@ -1219,20 +1265,19 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
         api_key = sett.get("gemini_api_key", "")
         if not api_key:
             raise HTTPException(status_code=400, detail="Gemini API Key fehlt (WebUI → Settings)")
-        pcm, rate = [], 24000
-        for key, _d, _g, style_hint, diag in segments:
+        items = []
+        for key, display, _g, style_hint, diag in segments:
             rec = resolved[key]
             voice = assign_voice(key, rec.get("gender", "unknown"), "gemini", sett, chars, catalog)
+            label = re.sub(r"[^A-Za-z0-9]", "", display or key) or "Speaker"
+            items.append((label, voice, _gemini_style(rec, style_hint), diag))
+        pcm, rate = [], 24000
+        for group in gemini_groups(items):
             try:
-                chunk, rate = call_gemini_tts(diag, voice, api_key, _gemini_model(sett), _gemini_style(rec, style_hint))
+                chunk, rate = call_gemini_multi(group, api_key, _gemini_model(sett))
             except HTTPException as e:
-                raise HTTPException(status_code=e.status_code, detail=f"Gemini TTS ({key}): {e.detail}")
-            # Small deterministic pitch nudge so two characters sharing one
-            # base voice still sound like different people. Clamped!
-            pf = max(0.94, min(1.06, float(rec.get("pitch_factor", 1.0) or 1.0)))
-            if abs(pf - 1.0) > 0.005:
-                chunk = pitch_shift_pcm16(chunk, pf)
-            pcm.append(chunk + bytes(2 * int(rate * 0.25)))  # 250 ms pause between speakers
+                raise HTTPException(status_code=e.status_code, detail=f"Gemini TTS ({group[0][0]}): {e.detail}")
+            pcm.append(chunk + bytes(2 * int(rate * 0.25)))  # 250 ms pause between runs
         data = b"".join(pcm)
         return wav_header(sample_rate=rate, data_size=len(data)) + data, "audio/wav"
 
@@ -1260,15 +1305,13 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
             return b"".join(out), "audio/mpeg"
 
         if engine == "azure":
-            pcm, rate = [], 24000
+            parts = []
             for key, _d, _g, style_hint, diag in segments:
                 rec = resolved[key]
                 voice = assign_voice(key, rec.get("gender", "unknown"), "azure", sett, chars, catalog)
-                chunk, rate = providers.azure_tts(diag, voice, sett.get("azure_api_key", ""), sett.get("azure_region", ""),
-                                                  rec.get("pitch_factor", 1.0), style_hint or rec.get("style", ""))
-                pcm.append(chunk + bytes(2 * int(rate * 0.25)))
-            data = b"".join(pcm)
-            return wav_header(sample_rate=rate, data_size=len(data)) + data, "audio/wav"
+                parts.append((diag, voice, rec.get("pitch_factor", 1.0), style_hint or rec.get("style", "")))
+            pcm, rate = providers.azure_tts_scene(parts, sett.get("azure_api_key", ""), sett.get("azure_region", ""))
+            return wav_header(sample_rate=rate, data_size=len(pcm)) + pcm, "audio/wav"
 
         if engine == "local":
             cat = {"local": providers.local_voices()}
@@ -1468,31 +1511,62 @@ def api_models():
     return out
 
 
+def _settings_or_empty():
+    try:
+        return load_json(SETTINGS_PATH)
+    except HTTPException:
+        return {}
+
+
+providers._settings_loader = _settings_or_empty
+
+
+@app.post("/api/visuals")
+def api_visuals(data: dict):
+    """Register pictures for the HUD and paint missing ones in the background.
+    items: [{"kind": "portrait"|"location"|"scene", "key": "...", "prompt": "..."}]
+    -> {"urls": {key: url}}. Each subject is painted once and then reused."""
+    sett = _settings_or_empty()
+    if not providers.images_on(sett):
+        raise HTTPException(status_code=400, detail="Bilder sind aus (WebUI → Settings → Szenenbilder)")
+    urls = {}
+    for item in (data.get("items") or [])[:12]:
+        kind, key, prompt = item.get("kind", "scene"), str(item.get("key") or ""), str(item.get("prompt") or "")
+        if kind not in providers.KIND_SIZE or not key or not prompt.strip():
+            continue
+        iid = providers.register(kind, key, prompt[:600], sett)
+        providers.enqueue(iid)
+        urls[key] = f"{rpgpaths.WEBUI_URL}img/{iid}"
+    return {"urls": urls}
+
+
 @app.post("/api/image")
 def api_image(data: dict):
-    """Register a scene picture and start generating it in the background -> {"id", "url"}.
-    hud.py --image calls this and puts the url into a kai-ui image node; Kai's image
-    loader then waits on GET /img/<id> until the picture is ready (cached afterwards)."""
+    """One free scene picture (hud.py --image) -> {"id", "url"}."""
     prompt = str(data.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt fehlt")
-    sett = load_json(SETTINGS_PATH)
-    try:
-        iid = providers.register_image(prompt[:1000], sett)
-    except providers.ProviderError as e:
-        raise HTTPException(status_code=e.status, detail=e.detail)
-    providers.prefetch_image(iid, sett)
-    return {"id": iid, "url": f"{rpgpaths.WEBUI_URL}img/{iid}"}
+    res = api_visuals({"items": [{"kind": "scene", "key": prompt[:600], "prompt": prompt}]})
+    url = res["urls"].get(prompt[:600])
+    if not url:
+        raise HTTPException(status_code=400, detail="prompt ungültig")
+    return {"id": url.rsplit("/", 1)[1], "url": url}
 
 
 @app.get("/img/{iid}")
 def get_image(iid: str):
+    """Serve a painted picture. Kai's image loader may ask before the worker is done:
+    then wait a little; on a later turn the cached file is served instantly."""
     if not re.fullmatch(r"[0-9a-f]{16}", iid):
         raise HTTPException(status_code=404, detail="Unbekanntes Bild")
-    try:
-        data, mime = providers.ensure_image(iid, load_json(SETTINGS_PATH))
-    except providers.ProviderError as e:
-        raise HTTPException(status_code=e.status, detail=e.detail)
+    if iid not in providers._index():
+        raise HTTPException(status_code=404, detail="Unbekanntes Bild")
+    providers.enqueue(iid)
+    got = providers.wait_for(iid, timeout=25)
+    if not got:
+        err = providers._index().get(iid, {}).get("error")
+        raise HTTPException(status_code=502 if err else 503, detail=err or "Bild wird noch gemalt")
+    data, mime = got
     return Response(content=data, media_type=mime, headers={"Cache-Control": "max-age=31536000, immutable"})
 
 

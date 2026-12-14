@@ -53,7 +53,14 @@ The **🗺️ Karte** tab in the in-chat HUD shows a city map that reveals itsel
 - Places live in `state.json` → `map.nodes` (position, type, danger, `discovered`, `visited`), roads in `map.edges`.
 - Unknown places stay hidden; places next to a known one show up as **?**.
 - With the WebUI running, the HUD shows the map as an **image** (`/map.svg`, drawn by the server). Without it, an **emoji grid** is shown instead. Either way, the map stays inside the Kai chat; you never have to switch apps.
-- Travel buttons only list known places you can reach from where you are.
+- Travel buttons list every known place you can reach over known roads, with the tick cost.
+
+### 🚶 Travel rules
+
+- **The player character is never moved automatically**: not by the GM, not by the heartbeat, not by events. Only the player decides to travel.
+- Each leg of a route costs **2 ticks on foot, 1 tick by vehicle**.
+- Every leg gets a **travel roll** (1d10 + LUCK/2). If it fails, something happens on the way: ambush, police or corp checkpoint, gang turf, drone scan, accident, a street contact or a lucky find.
+- An event **interrupts the trip**: you're stuck on the road or at a place in between, and the GM plays the event out. You continue only if you choose to.
 
 ---
 
@@ -226,19 +233,37 @@ sh /root/rpg/install_local_tts.sh thorsten_emotional-medium ramona-low   # more 
 Voices are assigned by gender just like with the cloud engines. With the emotional Thorsten voice,
 the style in the speaker tag (`flüsternd`, `wütend`, `müde`, …) picks the matching mood.
 
-### 🖼️ Scene pictures
+### 🖼️ Pictures: portraits, backdrops & visual-novel view
 
-The GM can attach a picture to important scenes (`hud.py --image "<English description>"`).
-The WebUI generates it in the background and the HUD shows it as an image. Pick the engine in the WebUI:
+Pictures are **optional**: switch them on in the WebUI ("Bilder aktivieren") and pick an engine.
+
+- **Portraits:** every character that speaks gets a portrait, painted **once** and reused.
+  The GM describes a new character once (`hud.py ... --look "Mira=young woman, silver undercut, red jacket"`).
+- **Backdrops:** every place gets a backdrop (scenery only) the first time you are there, also painted once
+  (`--place-look "..."`, otherwise the map entry is used).
+- **Visual-novel view** (Kai's interactive mode, `hud.py --interactive`): the whole turn is shown and you scroll.
+  - The backdrop is at the top.
+  - Narration is plain text.
+  - Every spoken line is a card with the speaker's round portrait and name. The player is on the right, and NPCs alternate left and right.
+- Descriptions are stored in `/root/rpg_save/visuals.json`, pictures in `/root/rpg_save/images/`.
+  A background worker paints one picture at a time. Free tiers dislike parallel requests, and busy providers are retried automatically.
+  On the very first appearance a picture may still be missing (initials are shown instead). It is there on the next turn.
 
 | Engine | Cost | Key | Notes |
 |---|---|---|---|
-| **Pollinations** | free | none (optional token) | about 1 picture / 45 s without a token, small watermark. The server waits and retries automatically. |
+| **Pollinations** | free | none (optional token) | about 1 picture / 45 s without a token, small watermark |
 | **Cloudflare Workers AI** (FLUX.1 schnell) | free daily allowance | account ID + API token | fast, no watermark |
 | **Gemini image** | uses your Gemini key | Gemini key | free tier not guaranteed |
 
-Pictures are cached in `/root/rpg_save/images/`, so each one is generated only once. A style text
-(default: cyberpunk / neon noir) is added to every prompt and can be changed in the WebUI.
+### 💸 How narration is billed (and why requests are batched)
+
+- **Does it matter whether a scene is voiced in one call or one call per speaker?**
+  - **ElevenLabs, Azure:** billed per character, so split or not, the credits are the same.
+  - **Gemini:** billed per token, but the free tier also limits **requests per day**.
+- **So the server keeps requests low:**
+  - **Gemini** voices up to **two speakers in one request** (e.g. narrator + NPC).
+  - **Azure** voices the **whole scene in a single request** (SSML switches voices mid-text).
+  - **Local voices** cost nothing.
 
 ### 💳 Subscription checkbox
 

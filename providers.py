@@ -136,24 +136,32 @@ AZURE_STYLES = {  # style text -> mstts:express-as style (only some voices suppo
 }
 
 
-def azure_tts(text, voice, key, region, pitch=1.0, style=""):
-    """-> (pcm16 bytes, sample_rate)."""
-    if not key or not region:
-        raise ProviderError(400, "Azure Key und Region fehlen (WebUI → Settings)")
+def _azure_voice_xml(text, voice, pitch, style):
     inner = _xml(text)
     s = (style or "").lower()
     ms_style = next((k for k, words in AZURE_STYLES.items() if any(w in s for w in words)), None)
     if ms_style:
         inner = f'<mstts:express-as style="{ms_style}">{inner}</mstts:express-as>'
+    return f'<voice name="{_xml(voice)}"><prosody pitch="{pitch_hz(pitch)}">{inner}</prosody></voice>'
+
+
+def azure_tts_scene(parts, key, region, lang="de-DE"):
+    """Whole scene in ONE request: SSML may switch <voice> as often as needed.
+    parts: [(text, voice, pitch, style)] -> (pcm16 bytes, sample_rate)."""
+    if not key or not region:
+        raise ProviderError(400, "Azure Key und Region fehlen (WebUI → Settings)")
+    body = '<break time="250ms"/>'.join(_azure_voice_xml(*p) for p in parts)
     ssml = ('<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
-            'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="de-DE">'
-            f'<voice name="{_xml(voice)}"><prosody pitch="{pitch_hz(pitch)}">{inner}</prosody></voice></speak>')
+            f'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="{lang}">{body}</speak>')
     req = urllib.request.Request(
         f"https://{region.strip()}.tts.speech.microsoft.com/cognitiveservices/v1", data=ssml.encode("utf-8"),
         headers={"Ocp-Apim-Subscription-Key": key.strip(), "Content-Type": "application/ssml+xml",
                  "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm", "User-Agent": "neon-ash-rpg"})
-    data = _http(req, "Azure TTS")
-    return wav_to_pcm(data)
+    return wav_to_pcm(_http(req, "Azure TTS"))
+
+
+def azure_tts(text, voice, key, region, pitch=1.0, style=""):
+    return azure_tts_scene([(text, voice, pitch, style)], key, region)
 
 
 def wav_to_pcm(data):
@@ -192,11 +200,6 @@ def _http(req, label, timeout=120):
         raise ProviderError(502, f"{label}: {e}")
 
 
-def image_prompt(prompt, sett):
-    style = sett.get("image_style", DEFAULT_IMAGE_STYLE)
-    return f"{prompt.strip()}, {style}" if style else prompt.strip()
-
-
 def gen_pollinations(prompt, sett, width=768, height=512):
     seed = int(hashlib.sha1(prompt.encode()).hexdigest()[:6], 16)
     q = {"width": width, "height": height, "seed": seed, "nologo": "true"}
@@ -215,7 +218,7 @@ def gen_pollinations(prompt, sett, width=768, height=512):
             time.sleep(min(60, int(m.group(1)) + 2))
 
 
-def gen_cloudflare(prompt, sett):
+def gen_cloudflare(prompt, sett, width=768, height=512):
     acct, token = (sett.get("cloudflare_account_id") or "").strip(), (sett.get("cloudflare_api_token") or "").strip()
     if not acct or not token:
         raise ProviderError(400, "Cloudflare Account-ID und API-Token fehlen (WebUI → Settings)")
@@ -231,14 +234,14 @@ def gen_cloudflare(prompt, sett):
     return base64.b64decode(img)
 
 
-def gen_gemini(prompt, sett):
+def gen_gemini(prompt, sett, width=768, height=512):
     key = (sett.get("gemini_api_key") or "").strip()
     if not key:
         raise ProviderError(400, "Gemini API Key fehlt (WebUI → Settings)")
     model = sett.get("gemini_image_model") or GEMINI_IMAGE_MODELS[0]
     req = urllib.request.Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        data=json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+        data=json.dumps({"contents": [{"parts": [{"text": prompt + (", square image" if width == height else ", wide landscape image")}]}],
                          "generationConfig": {"responseModalities": ["IMAGE"]}}).encode(),
         headers={"x-goog-api-key": key, "Content-Type": "application/json"})
     res = json.loads(_http(req, "Gemini Bild"))
@@ -263,72 +266,144 @@ def sniff_type(data):
     return "application/octet-stream"
 
 
-def image_id(prompt, engine):
-    return hashlib.sha1(f"{engine}|{prompt}".encode("utf-8")).hexdigest()[:16]
+KIND_SIZE = {"portrait": (512, 512), "location": (768, 512), "scene": (768, 512)}
+
+
+def images_on(sett):
+    return bool(sett.get("images_enabled")) and sett.get("image_engine", "off") in GENERATORS
+
+
+def image_id(kind, key):
+    """Stable id per subject: a character or a place is painted once and reused
+    (even if the model words the description differently next time)."""
+    return hashlib.sha1(f"{kind}|{key}".encode("utf-8")).hexdigest()[:16]
 
 
 def _index():
     return rpgpaths.load_json(IMAGE_INDEX, {}) or {}
 
 
-_locks = {}
-_locks_guard = threading.Lock()
-
-
-def _lock(iid):
-    with _locks_guard:
-        return _locks.setdefault(iid, threading.Lock())
-
-
 def image_path(iid):
     return os.path.join(IMAGE_DIR, f"{iid}.img")
 
 
-def register_image(prompt, sett):
-    """Remember the prompt for an id (so GET /img/<id> can generate lazily) -> id."""
-    engine = sett.get("image_engine", "off")
-    if engine not in GENERATORS:
-        raise ProviderError(400, "Bildgenerierung ist aus (WebUI → Settings → Bild-Engine)")
-    iid = image_id(prompt, engine)
+def full_prompt(kind, prompt, sett):
+    style = sett.get("image_style", DEFAULT_IMAGE_STYLE)
+    if kind == "portrait":
+        prompt = f"character portrait, head and shoulders, looking at the viewer, {prompt}"
+    elif kind == "location":
+        prompt = f"establishing shot of a place, scenery only, no people, {prompt}"
+    return f"{prompt.strip()}, {style}" if style else prompt.strip()
+
+
+def register(kind, key, prompt, sett):
+    """Remember what to paint for a subject -> id. Existing subjects keep their first prompt."""
+    if not images_on(sett):
+        raise ProviderError(400, "Bilder sind aus (WebUI → Settings → Szenenbilder)")
+    iid = image_id(kind, key)
     os.makedirs(IMAGE_DIR, exist_ok=True)
     idx = _index()
-    if iid not in idx:
-        idx[iid] = {"prompt": prompt, "engine": engine, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    if iid not in idx or (not os.path.exists(image_path(iid)) and idx[iid].get("prompt") != prompt):
+        idx[iid] = {"kind": kind, "key": key, "prompt": prompt, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
         rpgpaths.save_json(IMAGE_INDEX, idx)
     return iid
 
 
-def ensure_image(iid, sett):
-    """Generate (once) and return (bytes, mime). Concurrent callers wait for the same job."""
+def generate(iid, sett):
+    """Paint one subject (called by the single worker thread) -> (bytes, mime)."""
     path = image_path(iid)
-    with _lock(iid):
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                data = f.read()
-            return data, sniff_type(data)
-        meta = _index().get(iid)
-        if not meta:
-            raise ProviderError(404, "Unbekanntes Bild")
-        gen = GENERATORS.get(meta.get("engine"))
-        if not gen:
-            raise ProviderError(400, f"Bild-Engine '{meta.get('engine')}' unbekannt")
-        data = gen(image_prompt(meta["prompt"], sett), sett)
-        if sniff_type(data) == "application/octet-stream":
-            raise ProviderError(502, "Anbieter lieferte kein Bild")
-        tmp = path + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data = f.read()
         return data, sniff_type(data)
+    meta = _index().get(iid)
+    if not meta:
+        raise ProviderError(404, "Unbekanntes Bild")
+    engine = sett.get("image_engine", "off")
+    gen = GENERATORS.get(engine)
+    if not gen:
+        raise ProviderError(400, f"Bild-Engine '{engine}' ist aus oder unbekannt")
+    w, h = KIND_SIZE.get(meta.get("kind"), (768, 512))
+    data = gen(full_prompt(meta.get("kind"), meta["prompt"], sett), sett, w, h)
+    if sniff_type(data) == "application/octet-stream":
+        raise ProviderError(502, "Anbieter lieferte kein Bild")
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return data, sniff_type(data)
 
 
-def prefetch_image(iid, sett):
-    def run():
+# One worker paints one picture at a time: free tiers (Pollinations: ~1 picture / 45 s)
+# hate parallel requests, and every subject is painted only once anyway.
+_queue = []
+_queued = set()
+_cv = threading.Condition()
+_worker = None
+_settings_loader = None  # set by server.py: returns current settings
+_attempts = {}
+RETRY_PAUSE = 30
+
+
+def _work():
+    while True:
+        with _cv:
+            while not _queue:
+                _cv.wait()
+            iid = _queue[0]
+        retry = False
         try:
-            ensure_image(iid, sett)
+            generate(iid, _settings_loader() if _settings_loader else {})
+            _attempts.pop(iid, None)
         except ProviderError as e:
             idx = _index()
             if iid in idx:
                 idx[iid]["error"] = e.detail
                 rpgpaths.save_json(IMAGE_INDEX, idx)
-    threading.Thread(target=run, daemon=True).start()
+            # free tiers are often just busy: try again later (max 4 rounds per subject)
+            _attempts[iid] = _attempts.get(iid, 0) + 1
+            retry = e.status in (402, 429, 502, 503, 504) and _attempts[iid] < 4
+        except Exception as e:  # keep the worker alive
+            idx = _index()
+            if iid in idx:
+                idx[iid]["error"] = str(e)
+                rpgpaths.save_json(IMAGE_INDEX, idx)
+        with _cv:
+            _queue.pop(0)
+            if retry:
+                _queue.append(iid)  # back of the queue; other pictures go first
+            else:
+                _queued.discard(iid)
+            _cv.notify_all()
+        if retry:
+            time.sleep(RETRY_PAUSE)
+
+
+def enqueue(iid):
+    global _worker
+    if os.path.exists(image_path(iid)):
+        return
+    if iid not in _queued:
+        _attempts.pop(iid, None)  # asked again (e.g. next HUD): fresh retry budget
+    with _cv:
+        if _worker is None:
+            _worker = threading.Thread(target=_work, daemon=True)
+            _worker.start()
+        if iid not in _queued:
+            _queued.add(iid)
+            _queue.append(iid)
+            _cv.notify_all()
+
+
+def wait_for(iid, timeout=20.0):
+    """Wait until the worker has painted iid (or gave up) -> (bytes, mime) | None."""
+    end = time.time() + timeout
+    with _cv:
+        while iid in _queued and time.time() < end:
+            _cv.wait(timeout=max(0.1, end - time.time()))
+    path = image_path(iid)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data = f.read()
+        return data, sniff_type(data)
+    return None
