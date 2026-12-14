@@ -880,13 +880,12 @@ async function saveSettings(skipLoad) {
         tts_engine: document.getElementById('tts-engine').value,
         gemini_api_key: document.getElementById('gemini-key').value,
         elevenlabs_api_key: document.getElementById('el-key').value,
-        voices: {gm: "Kore", dex: "Charon", shiro: "Zephyr", godis: "Puck"},
-        elevenlabs_voices: {gm: "21m00Tcm4TlvDq8ikWAM", dex: "yoZ06aMxZJJ28mfd3POQ", shiro: "VR6AewLTigWG4xSOukaG", godis: "AZnzlk1XvdvUeBnXmlld"},
+        // voices/elevenlabs_voices intentionally omitted: server-side merge keeps stored maps.
         visual_novel_mode: document.getElementById('vn-toggle').checked,
         gemini_model: document.getElementById('tts-model-gemini').value,
         eleven_model: document.getElementById('tts-model-eleven').value,
         elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
-        characters: (typeof allCharacters !== 'undefined' ? allCharacters : undefined)
+
     };
     await fetch('/api/settings', {
         method: 'POST',
@@ -991,7 +990,15 @@ def api_save_settings(data: dict):
         current = {}
     if not isinstance(current, dict):
         current = {}
-    merged = {**current, **data}
+    merged = dict(current)
+    for k, v in data.items():
+        if k in ("voices", "elevenlabs_voices") and isinstance(v, dict) and isinstance(current.get(k), dict):
+            m = dict(current[k]); m.update({kk: vv for kk, vv in v.items() if vv})
+            merged[k] = m
+        elif k == "characters":
+            continue  # registry lives in characters.json, never in settings
+        else:
+            merged[k] = v
     # Never let an empty string from the form erase a stored key on a
     # settings-only save... except explicit engine/model changes still apply.
     for k in ("gemini_api_key", "elevenlabs_api_key"):

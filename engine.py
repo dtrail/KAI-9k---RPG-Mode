@@ -3,7 +3,7 @@ import random
 import sys
 import os
 
-STATE_PATH = "/root/rpg/state.json"
+STATE_PATH = "/root/rpg_save/state.json"
 
 def load_state():
     if not os.path.exists(STATE_PATH):
