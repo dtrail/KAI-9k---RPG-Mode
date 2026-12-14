@@ -263,8 +263,12 @@ def location_item(st):
     key = subject_key(str(loc.get("node") or loc["name"]))
     look = load_visuals()["locations"].get(key, {}).get("look")
     if not look:
-        node = next((n for n in (st.get("map") or {}).get("nodes") or [] if n.get("id") == loc.get("node")), {})
-        look = ", ".join(x for x in (str(loc["name"]).split(" – ")[0], node.get("type"), loc.get("notes")) if x)
+        m = st.get("map") if isinstance(st.get("map"), dict) else {}
+        nodes = m.get("nodes") if isinstance(m.get("nodes"), list) else []
+        node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == loc.get("node")), {})
+        notes = loc.get("notes")
+        notes = ", ".join(map(str, notes)) if isinstance(notes, list) else notes
+        look = ", ".join(str(x) for x in (str(loc["name"]).split(" – ")[0], node.get("type"), notes) if x)
     return {"kind": "location", "key": "loc:" + key, "prompt": look}
 
 
@@ -680,20 +684,27 @@ def main(argv=None):
         return emit(fallback_hud(alerts, a.scene), a.check)
 
     narration = a.narration
-    if a.narration_file:
-        with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
-            narration = f.read()
-    if narration:
-        write_latest_scene(narration, view(st))
+    try:
+        if a.narration_file:
+            with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
+                narration = f.read()
+        if narration:
+            write_latest_scene(narration, view(st))
+    except Exception as e:  # missing scene file etc.: show it, keep the HUD
+        alerts.append(alert(f"Szene konnte nicht gelesen/gespeichert werden: {type(e).__name__}: {e}",
+                            "Szene", "warning"))
 
-    remember_looks(a.look, a.place_look, st)
-    items = scene_visual_items(st, view(st), narration)
-    if a.image.strip():
-        items.append({"kind": "scene", "key": a.image.strip()[:600], "prompt": a.image.strip()})
-    urls, image_err = request_visuals(items)
-    image = None
-    if a.image.strip() and urls.get(a.image.strip()[:600]):
-        image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
+    urls, image, image_err = {}, None, None
+    try:
+        remember_looks(a.look, a.place_look, st)
+        items = scene_visual_items(st, view(st), narration)
+        if a.image.strip():
+            items.append({"kind": "scene", "key": a.image.strip()[:600], "prompt": a.image.strip()})
+        urls, image_err = request_visuals(items)
+        if a.image.strip() and urls.get(a.image.strip()[:600]):
+            image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
+    except Exception as e:  # pictures are optional: never let them break the HUD
+        image_err = f"Bilder übersprungen: {type(e).__name__}: {e}"
     if image_err and (a.image.strip() or a.interactive):
         alerts.append(alert(image_err, "Bilder", "info"))
     if guard_findings:

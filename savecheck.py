@@ -83,7 +83,8 @@ def repair(state):
 
     for key in ("hp", "max_hp", "credits", "xp", "ip", "humanity", "max_humanity", "world_tick"):
         target = state if key == "world_tick" else p
-        if key in target and not isinstance(target[key], (int, float)) and target[key] is not None:
+        # only strings are coerced: dicts/lists ({"cur":..,"max":..}) are structure, not typos
+        if key in target and isinstance(target[key], str):
             new = _num(target[key])
             if new is None:
                 continue
@@ -101,7 +102,7 @@ def repair(state):
         d = p.get(key)
         if isinstance(d, dict):
             for k, v in list(d.items()):
-                if not isinstance(v, (int, float)) and not (isinstance(v, str) and v.lstrip("+-").isdigit()):
+                if isinstance(v, str) and not v.lstrip("+-").isdigit():
                     if _num(v) is None:
                         continue
                     d[k] = _num(v)

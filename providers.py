@@ -113,7 +113,7 @@ def edge_tts(text, voice, pitch=1.0, rate=1.0):
     os.close(fd)
     try:
         _run([venv_bin("edge-tts"), "--voice", voice, f"--pitch={pitch_hz(pitch)}",
-              f"--rate={int(round((float(rate or 1.0) - 1.0) * 100)):+d}%", "--text", text,
+              f"--rate={int(round((float(rate or 1.0) - 1.0) * 100)):+d}%", f"--text={text}",
               "--write-media", out], timeout=90)
         with open(out, "rb") as f:
             data = f.read()
@@ -136,13 +136,14 @@ AZURE_STYLES = {  # style text -> mstts:express-as style (only some voices suppo
 }
 
 
-def _azure_voice_xml(text, voice, pitch, style):
+def _azure_voice_xml(text, voice, pitch, style, pause=False):
     inner = _xml(text)
     s = (style or "").lower()
     ms_style = next((k for k, words in AZURE_STYLES.items() if any(w in s for w in words)), None)
     if ms_style:
         inner = f'<mstts:express-as style="{ms_style}">{inner}</mstts:express-as>'
-    return f'<voice name="{_xml(voice)}"><prosody pitch="{pitch_hz(pitch)}">{inner}</prosody></voice>'
+    brk = '<break time="250ms"/>' if pause else ""
+    return f'<voice name="{_xml(voice)}"><prosody pitch="{pitch_hz(pitch)}">{inner}</prosody>{brk}</voice>'
 
 
 def azure_tts_scene(parts, key, region, lang="de-DE"):
@@ -150,7 +151,8 @@ def azure_tts_scene(parts, key, region, lang="de-DE"):
     parts: [(text, voice, pitch, style)] -> (pcm16 bytes, sample_rate)."""
     if not key or not region:
         raise ProviderError(400, "Azure Key und Region fehlen (WebUI → Settings)")
-    body = '<break time="250ms"/>'.join(_azure_voice_xml(*p) for p in parts)
+    # <break> must live inside a <voice>: every voice except the last ends with the pause
+    body = "".join(_azure_voice_xml(*p, pause=i < len(parts) - 1) for i, p in enumerate(parts))
     ssml = ('<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
             f'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="{lang}">{body}</speak>')
     req = urllib.request.Request(
@@ -279,8 +281,20 @@ def image_id(kind, key):
     return hashlib.sha1(f"{kind}|{key}".encode("utf-8")).hexdigest()[:16]
 
 
+_index_lock = threading.RLock()  # index.json is written by request threads AND the worker
+
+
 def _index():
-    return rpgpaths.load_json(IMAGE_INDEX, {}) or {}
+    with _index_lock:
+        return rpgpaths.load_json(IMAGE_INDEX, {}) or {}
+
+
+def _update_index(iid, **fields):
+    with _index_lock:
+        idx = _index()
+        if iid in idx:
+            idx[iid].update(fields)
+            rpgpaths.save_json(IMAGE_INDEX, idx)
 
 
 def image_path(iid):
@@ -302,10 +316,11 @@ def register(kind, key, prompt, sett):
         raise ProviderError(400, "Bilder sind aus (WebUI → Settings → Szenenbilder)")
     iid = image_id(kind, key)
     os.makedirs(IMAGE_DIR, exist_ok=True)
-    idx = _index()
-    if iid not in idx or (not os.path.exists(image_path(iid)) and idx[iid].get("prompt") != prompt):
-        idx[iid] = {"kind": kind, "key": key, "prompt": prompt, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        rpgpaths.save_json(IMAGE_INDEX, idx)
+    with _index_lock:
+        idx = _index()
+        if iid not in idx or (not os.path.exists(image_path(iid)) and idx[iid].get("prompt") != prompt):
+            idx[iid] = {"kind": kind, "key": key, "prompt": prompt, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            rpgpaths.save_json(IMAGE_INDEX, idx)
     return iid
 
 
@@ -356,18 +371,12 @@ def _work():
             generate(iid, _settings_loader() if _settings_loader else {})
             _attempts.pop(iid, None)
         except ProviderError as e:
-            idx = _index()
-            if iid in idx:
-                idx[iid]["error"] = e.detail
-                rpgpaths.save_json(IMAGE_INDEX, idx)
+            _update_index(iid, error=e.detail)
             # free tiers are often just busy: try again later (max 4 rounds per subject)
             _attempts[iid] = _attempts.get(iid, 0) + 1
             retry = e.status in (402, 429, 502, 503, 504) and _attempts[iid] < 4
         except Exception as e:  # keep the worker alive
-            idx = _index()
-            if iid in idx:
-                idx[iid]["error"] = str(e)
-                rpgpaths.save_json(IMAGE_INDEX, idx)
+            _update_index(iid, error=str(e))
         with _cv:
             _queue.pop(0)
             if retry:

@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -722,3 +723,142 @@ class ImageRetryTests(unittest.TestCase):
             got = providers.wait_for(iid, timeout=10)
         self.assertIsNotNone(got)
         self.assertEqual(gen.call_count, 2)
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """One test per finding of the 2026-12-14 code review."""
+
+    def setUp(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+
+    def test_local_tts_mixed_sample_rates(self):
+        import local_tts
+        import wave
+        audio = lambda rate: mock.Mock(sample_rate=rate, samples=[0.1] * rate)  # 1 s each
+        engines = {"thorsten-medium": mock.Mock(generate=mock.Mock(return_value=audio(22050))),
+                   "kerstin-low": mock.Mock(generate=mock.Mock(return_value=audio(16000)))}
+        with mock.patch.object(local_tts, "installed", return_value={k: {} for k in engines}), \
+                mock.patch.object(local_tts, "engine", side_effect=lambda v: engines[v]):
+            wav = local_tts.synth({"segments": [{"text": "a", "voice": "thorsten-medium"},
+                                                {"text": "b", "voice": "kerstin-low"}], "pause_ms": 0})
+        with wave.open(io.BytesIO(wav)) as w:
+            self.assertEqual(w.getframerate(), 22050)
+            self.assertAlmostEqual(w.getnframes() / 22050, 2.0, delta=0.05)  # both still 1 s long
+
+    def test_savecheck_keeps_structured_values(self):
+        import savecheck
+        st = red_state()
+        st["player"]["stats"]["REF"] = {"cur": 6, "max": 8}
+        st["player"]["hp"] = {"cur": 30, "max": 40}
+        savecheck.repair(st)
+        self.assertEqual(st["player"]["stats"]["REF"], {"cur": 6, "max": 8})
+        self.assertEqual(st["player"]["hp"], {"cur": 30, "max": 40})
+
+    def test_parallel_save_json(self):
+        import threading
+        path = os.path.join(SAVE, "parallel.json")
+        errors = []
+        def w(i):
+            try:
+                for _ in range(20):
+                    rpgpaths.save_json(path, {"i": i})
+            except Exception as e:
+                errors.append(e)
+        ts = [threading.Thread(target=w, args=(i,)) for i in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(errors, [])
+        self.assertIn(rpgpaths.load_json(path)["i"], range(4))
+        self.assertFalse([f for f in os.listdir(SAVE) if f.startswith("parallel.json.") and f.endswith(".tmp")])
+
+    def test_webui_poll_keeps_settings_form_and_queues_narration(self):
+        import server
+        html = server.get_index().body.decode() if hasattr(server.get_index(), "body") else server.get_index()
+        poll = html.split("async function checkNewScene")[1].split("setInterval")[0]
+        self.assertNotIn("loadData()", poll)
+        self.assertIn("loadStatus()", poll)
+        self.assertIn("narratePending = true", poll)
+        self.assertIn("lastSceneId = ''", poll)
+
+    def test_http_timeout_is_readable(self):
+        import server
+        with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("read timed out")):
+            with self.assertRaises(server.HTTPException) as cm:
+                server._http_json(urllib_request())
+        self.assertEqual(cm.exception.status_code, 504)
+        with self.assertRaises(server.HTTPException) as cm:
+            server._json_or_502(b"<html>", "X")
+        self.assertEqual(cm.exception.status_code, 502)
+
+    def test_azure_break_inside_voice(self):
+        import providers
+        import xml.dom.minidom
+        parts = [("a", "de-DE-ConradNeural", 1.0, ""), ("b", "de-DE-KatjaNeural", 1.0, "")]
+        body = "".join(providers._azure_voice_xml(*p, pause=i == 0) for i, p in enumerate(parts))
+        dom = xml.dom.minidom.parseString(f"<speak>{body}</speak>")
+        for br in dom.getElementsByTagName("break"):
+            self.assertEqual(br.parentNode.tagName, "voice")
+
+    def test_upgrade_uses_stored_skill_name(self):
+        import engine
+        st = red_state()
+        st["player"]["ip"] = 200
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        with mock.patch("sys.stdout", io.StringIO()):
+            engine.main(["upgrade", "pistole"])
+        skills = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["skills"]
+        self.assertEqual(skills["Pistole"], 4)
+        self.assertNotIn("pistole", skills)
+
+    def test_damage_with_numeric_armor(self):
+        import engine
+        rpgpaths.save_json(rpgpaths.STATE_PATH, dict(STATE, armor=2, hp=11, max_hp=11))
+        with mock.patch("random.randint", side_effect=[3, 4]), mock.patch("sys.stdout", io.StringIO()):
+            engine.main(["damage", "2d6"])
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertEqual((st["hp"], st["armor"]), (6, 1))  # 7 - SP 2 = 5 damage, armor ablated
+
+    def test_hud_survives_odd_location_and_map(self):
+        st = red_state()
+        st["location"]["notes"] = ["verregnet", "Polizei"]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        rpgpaths.save_json(rpgpaths.SETTINGS_PATH, {"images_enabled": True, "image_engine": "pollinations"})
+        with mock.patch.object(hud, "webui_running", return_value=False), mock.patch("sys.stdout", io.StringIO()) as o:
+            self.assertEqual(hud.main(["--scene", "x", "--narration-file", "/nonexistent.txt"]), 0)
+        self.assertIn("Szene konnte nicht", o.getvalue())
+        st["map"] = ["kaputt"]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        with mock.patch.object(hud, "webui_running", return_value=False), mock.patch("sys.stdout", io.StringIO()) as o:
+            self.assertEqual(hud.main(["--scene", "x"]), 0)
+        self.assertTrue(o.getvalue().startswith("```kai-ui"))
+        os.remove(rpgpaths.SETTINGS_PATH)
+
+    def test_inline_speaker_tags(self):
+        self.assertEqual(scene_tags.parse_segments('[Narrator]: Er dreht sich um. [Dex|m]: "Was?"'),
+                         [("Narrator", "Er dreht sich um."), ("Dex|m", '"Was?"')])
+
+    def test_stale_model_names_fall_back(self):
+        import server
+        self.assertEqual(server._gemini_model({"gemini_model": "gemini-3.8-flash-tts"}), server.GEMINI_TTS_MODELS[0])
+        self.assertEqual(server._eleven_model({"eleven_model": "eleven_v4"}), "eleven_multilingual_v2")
+        self.assertEqual(server._gemini_model({"gemini_model": "gemini-x-tts", "available_gemini_models": ["gemini-x-tts"]}),
+                         "gemini-x-tts")
+
+    def test_gemini_labels_stay_unique(self):
+        import server
+        keys = [server.speaker_key_from_name(n)[0] for n in ("Jörg|m", "Jürg|m")]
+        labels = ["".join(w.capitalize() for w in re.split(r"[^a-z0-9]+", k) if w) for k in keys]
+        self.assertEqual(len(set(labels)), 2)
+
+    def test_edge_text_starting_with_dash(self):
+        import providers
+        with mock.patch.object(providers, "venv_ready", return_value=True), \
+                mock.patch.object(providers, "_run") as run, \
+                mock.patch("builtins.open", mock.mock_open(read_data=b"mp3")):
+            providers.edge_tts("- Verschwinde.", "de-DE-ConradNeural")
+        self.assertIn("--text=- Verschwinde.", run.call_args[0][0])
+
+
+def urllib_request():
+    import urllib.request
+    return urllib.request.Request("http://127.0.0.1:9/")

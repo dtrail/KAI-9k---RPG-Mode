@@ -66,7 +66,14 @@ def load_json(path, default=None):
 
 def save_json(path, data):
     """Atomic write: a crash mid-write can never leave a half-written save."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
+                               dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)  # unique temp name: parallel writers never clobber each other
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise

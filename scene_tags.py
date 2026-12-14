@@ -15,6 +15,7 @@ import re
 
 TAG_RE = re.compile(r"^\s*\[([^\]\n]{1,80})\]\s*:\s*", re.MULTILINE)
 NARRATOR_ALIASES = {"narrator", "erzähler", "erzaehler", "gm", "spielleiter"}
+INLINE_TAG_RE = re.compile(r"(?<=\S)[ \t]+(?=\[[^\]\n]{1,80}\][ \t]*:)")
 FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 QUOTES = ('"', "„", "“", "»", "«", "‚", "'")
 
@@ -26,6 +27,8 @@ def _is_narrator(tag):
 def _clean(text):
     text = FENCE_RE.sub("", text)
     text = re.sub(r"(\*\*|__|\*|`)", "", text)
+    # a tag in the middle of a line ('Er dreht sich um. [Dex|m]: "Was?"') starts its own line
+    text = INLINE_TAG_RE.sub("\n", text)
     return text.strip()
 
 

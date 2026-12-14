@@ -648,6 +648,15 @@ def _http_json(req, timeout=60):
         raise HTTPException(status_code=502, detail=f"HTTP {e.code}: {body}")
     except urllib.error.URLError as e:
         raise HTTPException(status_code=502, detail=f"Netzwerkfehler: {e.reason}")
+    except (TimeoutError, OSError) as e:  # read timeout on slow mobile data, connection reset
+        raise HTTPException(status_code=504, detail=f"Zeitüberschreitung/Netzwerk: {e}")
+
+
+def _json_or_502(raw, label):
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=502, detail=f"{label}: keine gültige Antwort ({raw[:120]!r})")
 
 
 def gemini_groups(items):
@@ -687,7 +696,7 @@ def call_gemini_multi(group, api_key: str, model: str = GEMINI_TTS_MODELS[0]):
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
-    return _gemini_audio(json.loads(_http_json(req)[0]))
+    return _gemini_audio(_json_or_502(_http_json(req)[0], "Gemini TTS"))
 
 
 def _gemini_audio(j):
@@ -721,7 +730,7 @@ def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = GEMIN
         url, data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
     raw, _ctype = _http_json(req)
-    return _gemini_audio(json.loads(raw))
+    return _gemini_audio(_json_or_502(raw, "Gemini TTS"))
 
 
 def call_elevenlabs_tts(text: str, voice_id: str, api_key: str, model_id: str = "eleven_multilingual_v2", voice_settings=None) -> bytes:
@@ -742,7 +751,7 @@ def list_gemini_tts_models(api_key):
         "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
         headers={"x-goog-api-key": api_key}, method="GET")
     raw, _ = _http_json(req, timeout=20)
-    names = [m.get("name", "").split("/")[-1] for m in json.loads(raw).get("models", [])]
+    names = [m.get("name", "").split("/")[-1] for m in _json_or_502(raw, "Gemini Modelle").get("models", [])]
     return sorted({n for n in names if "tts" in n.lower()})
 
 
@@ -750,7 +759,7 @@ def list_elevenlabs_models(api_key):
     req = urllib.request.Request("https://api.elevenlabs.io/v1/models",
                                  headers={"xi-api-key": api_key}, method="GET")
     raw, _ = _http_json(req, timeout=20)
-    return [m.get("model_id") for m in json.loads(raw) if m.get("can_do_text_to_speech", True) and m.get("model_id")]
+    return [m.get("model_id") for m in _json_or_502(raw, "ElevenLabs Modelle") if m.get("can_do_text_to_speech", True) and m.get("model_id")]
 
 
 @app.get("/")
@@ -913,9 +922,9 @@ let settingsCache = {};
 function fillSelect(id, models, selected) {
     let sel = document.getElementById(id);
     let list = models.slice();
-    if (selected && !list.includes(selected)) list.unshift(selected);
+    // an unknown stored model (e.g. an invented name from an old version) is dropped, not kept selected
     sel.innerHTML = list.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
-    if (selected) sel.value = selected;
+    sel.value = (selected && list.includes(selected)) ? selected : list[0];
 }
 
 async function loadModels(fromApi) {
@@ -947,6 +956,11 @@ function statRow(label, value) {
 }
 
 async function loadData() {
+    await loadStatus();
+    await loadSettingsForm();
+}
+
+async function loadStatus() {
     try {
         let data = await (await fetch('/api/state')).json();
         let p = data.player || data;   // Neon Ash saves nest the character under "player"
@@ -959,7 +973,17 @@ async function loadData() {
         if (ess !== undefined) rows += statRow('Essenz', ess + (p.max_essence ? ' / ' + p.max_essence : ''));
         if (p.xp !== undefined) rows += statRow('XP', p.xp);
         if (p.edge !== undefined) rows += statRow('Edge', p.edge + (p.max_edge !== undefined ? ' / ' + p.max_edge : ''));
-        if (p.armor !== undefined) rows += statRow('Rüstung', p.armor);
+        if (p.ip !== undefined) rows += statRow('IP', p.ip);
+        if (p.humanity !== undefined) rows += statRow('Menschlichkeit', p.humanity + (p.max_humanity ? ' / ' + p.max_humanity : ''));
+        if (p.luck && p.luck.cur !== undefined) rows += statRow('Glück', p.luck.cur + ' / ' + p.luck.max);
+        if (p.armor !== undefined && p.armor !== null) {
+            let a = p.armor;
+            if (typeof a === 'object') {
+                let sp = (x) => (x && x.sp !== undefined) ? x.sp : 0;
+                a = 'Kopf SP ' + sp(a.head) + ' / Körper SP ' + sp(a.body);
+            }
+            rows += statRow('Rüstung', a);
+        }
         if (loc) rows += statRow('Standort', loc);
         let veh = p.vehicles || data.vehicles;
         rows += statRow('Fahrzeug', (veh && veh.length) ? veh.join(', ') : 'Zu Fuß (2 Ticks/Reise)');
@@ -971,7 +995,9 @@ async function loadData() {
     } catch (e) {
         document.getElementById('stat-rows').innerText = 'Spielstand nicht lesbar: ' + e;
     }
+}
 
+async function loadSettingsForm() {
     let sData = await (await fetch('/api/settings')).json();
     settingsCache = sData;
     document.getElementById('audio-toggle').checked = !!sData.audio_enabled;
@@ -996,6 +1022,7 @@ async function loadData() {
 // --- Automatic narration: poll every 3 s, narrate scenes newer than the page load ---
 let lastSceneId = null;   // null = baseline not yet known (don't replay old scenes on load)
 let narrating = false;
+let narratePending = false;  // a new scene arrived while the previous one was still being voiced
 
 function renderScene(scene) {
     let box = document.getElementById('vn-text');
@@ -1006,15 +1033,18 @@ function renderScene(scene) {
 async function checkNewScene() {
     try {
         let data = await (await fetch('/api/latest_scene')).json();
-        if (!data.exists || !data.scene) return;
+        if (!data.exists || !data.scene) {
+            if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
+            return;
+        }
         let id = data.scene.id || data.scene.text;
         if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return; }
         if (id === lastSceneId) return;
         lastSceneId = id;
         renderScene(data.scene);
-        loadData();
+        loadStatus();  // only the status rows: never overwrite what the user is typing in Settings
         if (document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked) {
-            playLatest(false);
+            if (narrating) narratePending = true; else playLatest(false);
         }
     } catch (e) { /* server restarting - ignore */ }
 }
@@ -1090,6 +1120,7 @@ async function playLatest(manual) {
         }
     } finally {
         narrating = false;
+        if (narratePending) { narratePending = false; playLatest(false); }
     }
 }
 
@@ -1228,12 +1259,16 @@ def api_travel(data: dict):
 
 
 def _gemini_model(sett):
+    """Only models we know or the API listed for this key (old saves had invented names)."""
     m = str(sett.get("gemini_model") or "")
-    return m if "tts" in m.lower() else GEMINI_TTS_MODELS[0]
+    ok = set(GEMINI_TTS_MODELS) | set(sett.get("available_gemini_models") or [])
+    return m if m in ok else GEMINI_TTS_MODELS[0]
 
 
 def _eleven_model(sett):
-    return sett.get("eleven_model") or "eleven_multilingual_v2"
+    m = str(sett.get("eleven_model") or "")
+    ok = set(ELEVEN_MODELS) | set(sett.get("available_eleven_models") or [])
+    return m if m in ok else "eleven_multilingual_v2"
 
 
 def _eleven_settings(rec):
@@ -1269,7 +1304,8 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
         for key, display, _g, style_hint, diag in segments:
             rec = resolved[key]
             voice = assign_voice(key, rec.get("gender", "unknown"), "gemini", sett, chars, catalog)
-            label = re.sub(r"[^A-Za-z0-9]", "", display or key) or "Speaker"
+            # label from the unique character key (umlauts transliterated), so Jörg and Jürg stay two speakers
+            label = "".join(w.capitalize() for w in re.split(r"[^a-z0-9]+", key) if w) or "Speaker"
             items.append((label, voice, _gemini_style(rec, style_hint), diag))
         pcm, rate = [], 24000
         for group in gemini_groups(items):
@@ -1508,6 +1544,10 @@ def api_models():
             out["elevenlabs"] = list_elevenlabs_models(sett["elevenlabs_api_key"]) or ELEVEN_MODELS
         except HTTPException as e:
             out["errors"]["elevenlabs"] = e.detail
+    # remember what the key really offers, so _gemini_model/_eleven_model accept those names
+    sett["available_gemini_models"] = [m for m in out["gemini"] if m not in GEMINI_TTS_MODELS]
+    sett["available_eleven_models"] = [m for m in out["elevenlabs"] if m not in ELEVEN_MODELS]
+    save_json(SETTINGS_PATH, sett)
     return out
 
 

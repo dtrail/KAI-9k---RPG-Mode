@@ -65,6 +65,7 @@ def style_sid(voice, style):
 
 
 _engines = {}
+OUT_RATE = 22050
 
 
 def engine(voice):
@@ -103,15 +104,15 @@ def synth(req):
     if not have:
         raise SystemExit("Keine lokalen Stimmen installiert (install_local_tts.sh).")
     pcm = array.array("h")
-    rate = 22050
+    rate = OUT_RATE  # voices differ (low = 16 kHz, medium = 22.05 kHz): everything is resampled to this
     for seg in req.get("segments", []):
         voice = seg.get("voice") if seg.get("voice") in have else next(iter(have))
         sid = seg.get("sid")
         if sid is None:
             sid = style_sid(voice, seg.get("style", ""))
         audio = engine(voice).generate(seg["text"], sid=int(sid), speed=float(seg.get("speed", 1.0)))
-        rate = audio.sample_rate
-        samples = resample(list(audio.samples), max(0.94, min(1.06, float(seg.get("pitch", 1.0)))))
+        pitch = max(0.94, min(1.06, float(seg.get("pitch", 1.0))))
+        samples = resample(list(audio.samples), pitch * audio.sample_rate / OUT_RATE)
         pcm.extend(max(-32768, min(32767, int(x * 32767))) for x in samples)
         pcm.extend([0] * int(rate * req.get("pause_ms", 250) / 1000))
     buf = io.BytesIO()

@@ -170,7 +170,13 @@ def damage(dice, location="body", armor_piercing=False):
     crit = sum(1 for r in rolls if r == 6) >= 2 if sides == 6 else False
     if crit:
         raw += 5
-    armor = (p.get("armor") or {}).get(location) or {}
+    raw_armor = p.get("armor")
+    if isinstance(raw_armor, dict):
+        armor = raw_armor.get(location) or {}
+    elif location == "body" and _int(raw_armor) > 0:  # flat saves: "armor": 2 = body SP
+        armor = {"sp": _int(raw_armor)}
+    else:
+        armor = {}
     sp = _int(armor.get("sp")) if isinstance(armor, dict) else 0
     if armor_piercing:
         sp = sp // 2
@@ -181,6 +187,8 @@ def damage(dice, location="body", armor_piercing=False):
            f"Rüstung {location} SP {sp}" + (" (halbiert, panzerbrechend)" if armor_piercing else "")]
     if through > 0 and isinstance(armor, dict) and armor.get("sp"):
         armor["sp"] = max(0, _int(armor["sp"]) - 1)
+        if not isinstance(raw_armor, dict):
+            p["armor"] = armor["sp"]
         msg.append(f"Rüstung abgenutzt -> SP {armor['sp']}")
     before = _int(p.get("hp"))
     p["hp"] = max(0, before - through)
@@ -278,6 +286,10 @@ def upgrade_skill(skill_name):
     state = _need_state()
     p = _player(state)
     skills = p.setdefault("skills", {})
+    # use the name as it is already stored (or the rulebook spelling): "athletik" -> "Athletik"
+    existing = next((k for k in skills if k.lower() == skill_name.lower()), None)
+    canonical = next((k for k in load_skills() if k.lower() == skill_name.lower()), None) if _is_red(state) else None
+    skill_name = existing or canonical or skill_name
     current = _int(skills.get(skill_name, 0))
     if _is_red(state):
         table = load_skills()
