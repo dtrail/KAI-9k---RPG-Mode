@@ -14,7 +14,6 @@ Usage (the GM copies stdout verbatim into its answer):
                                 The scene is always rendered inside the HUD as a
                                 visual novel (narrator text, dialogue cards with
                                 portraits): the GM answers with the HUD block only.
---interactive                   accepted for old prompts, no effect.
 --alert                         extra alert, "title|message|severity"
                                 (severity: info, success, warning, error). Repeatable.
 --tab                           tab to open: action, character, inventory,
@@ -383,7 +382,7 @@ def scene_visual_items(st, v, narration):
     return items
 
 
-def tab_action(v, scene, actions, narration, interactive, image=None, urls=None):
+def tab_action(v, scene, actions, narration, image=None, urls=None):
     urls = urls or {}
     ch = []
     backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
@@ -661,10 +660,10 @@ def write_latest_scene(narration, v):
     return scene
 
 
-def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, interactive=False, image=None, urls=None):
+def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None):
     v = view(st)
     tabs = [
-        (t("tab_action"), tab_action(v, scene, actions or [], narration, interactive, image, urls)),
+        (t("tab_action"), tab_action(v, scene, actions or [], narration, image, urls)),
         (t("tab_character"), tab_character(v)),
         (t("tab_inventory"), tab_inventory(v)),
         (t("tab_quests"), tab_quests(v)),
@@ -697,7 +696,7 @@ def main(argv=None):
     p.add_argument("--narration-file", default="")
     p.add_argument("--alert", action="append", default=[])
     p.add_argument("--tab", default=None)
-    p.add_argument("--interactive", action="store_true")
+    p.add_argument("--interactive", action="store_true", help=argparse.SUPPRESS)  # old souls: ignored
     p.add_argument("--image", default="", help="extra scene picture (short English description)")
     p.add_argument("--look", action="append", default=[], help='"Name=English appearance" (portrait, saved once)')
     p.add_argument("--place-look", default="", help="English description of the current place (backdrop, saved once)")
@@ -762,7 +761,7 @@ def main(argv=None):
     if guard_findings:
         alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
     try:
-        hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image, urls)
+        hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, image, urls)
     except Exception as e:  # an odd save must never cost the player the HUD
         alerts.append(alert(t("hud_error", err=f"{type(e).__name__}: {e}"), t("hud"), "error"))
         hud = fallback_hud(alerts, a.scene, actions)

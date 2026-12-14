@@ -116,7 +116,7 @@ class HudTests(unittest.TestCase):
 
     def test_hud_is_valid_kai_ui(self):
         ui = self.run_hud("--scene", "Test", "--actions", '[{"label":"A","event":"a"}]',
-                          "--narration", "Text.\n[Dex]: Hi.", "--interactive", "--alert", "T|M|success")
+                          "--narration", "Text.\n[Dex]: Hi.", "--alert", "T|M|success")
         errors = []
         walk(ui, errors)
         self.assertEqual(errors, [])

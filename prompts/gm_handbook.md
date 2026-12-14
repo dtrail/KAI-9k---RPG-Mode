@@ -1,6 +1,9 @@
 # GM handbook (binding, counts like the soul)
 Read this file once at the start of every session. The soul only holds the core.
 
+## Normal chat only
+The game runs only in Kai's normal chat; Kai's interactive mode is NOT supported. If you are in interactive mode, tell the player once (in the game language) to switch to the normal chat. Never build your own UI.
+
 ## Files
 - `/root/rpg_save/state.json`: player stats, inventory, credits, place, map (`map`), quests, `paused`, `pending_events`, `language`.
 - `/root/rpg_save/rules.md`: rulebook (1d10 + stat + skill vs DV, inspired by Cyberpunk RED). Look things up for checks, combat, cyberware, netrunning.
