@@ -1144,6 +1144,18 @@ class NormalChatVnTests(unittest.TestCase):
         self.assertEqual(err, "")
 
 
+class PlayerPortraitTests(unittest.TestCase):
+    def test_player_portrait_requested_and_shown_in_character_tab(self):
+        st = red_state("en") | {"character_created": True}
+        st["player"] = dict(st.get("player") or {}, name="Kade", look="tall, red hair", gender="male")
+        items = hud.scene_visual_items(st, hud.view(st), "[Narrator]: Rain.")
+        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "tall, red hair"}, items)
+        h = hud.build_hud(st, urls={"char:kade": "http://x/kade.png"})
+        tab = h["children"][-1]["tabs"][1]["children"]
+        self.assertEqual(tab[0]["children"][0]["imageUrl"], "http://x/kade.png")
+        self.assertEqual(tab[0]["children"][1]["children"][0]["value"], "Kade")
+
+
 class GuttedSaveTests(unittest.TestCase):
     def test_model_overwrote_save_with_language_only(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, {"language": "en"})

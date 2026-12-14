@@ -288,7 +288,8 @@ def portrait_item(name, tag_parts, player=None):
     vis = load_visuals()["characters"].get(key, {})
     look = vis.get("look") or (player or {}).get("look")
     if not look:
-        gender = GENDER_WORDS.get((tag_parts[1] if len(tag_parts) > 1 else "").strip().lower(), "person")
+        g = tag_parts[1] if len(tag_parts) > 1 else str((player or {}).get("gender", ""))
+        gender = GENDER_WORDS.get(g.strip().lower(), "person")
         style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
         look = f"{gender}, {style}" if style else gender
     return {"kind": "portrait", "key": "char:" + key, "prompt": look}
@@ -379,6 +380,9 @@ def scene_visual_items(st, v, narration):
             continue
         seen.add(subject_key(name))
         items.append(portrait_item(name, parts, st.get("player") if subject_key(name) == subject_key(v["name"]) else None))
+    # the player's portrait is painted as soon as pictures are on (character tab), not only when they speak
+    if st.get("character_created", True) and isinstance(st.get("player"), dict) and subject_key(v["name"]) not in seen:
+        items.append(portrait_item(v["name"], [v["name"]], st["player"]))
     return items
 
 
@@ -416,8 +420,15 @@ def _skill_table():
     return {k: x for k, x in (rpgpaths.load_json(path, {}) or {}).items() if not k.startswith("_")}
 
 
-def tab_character(v):
+def tab_character(v, urls=None):
     ch = []
+    portrait = (urls or {}).get("char:" + subject_key(v["name"]))
+    who = " · ".join(str(x) for x in (v["handle"] if v["handle"] != v["name"] else None, v["role"]) if x)
+    avatar = {"type": "avatar", "name": v["name"], "size": 72}
+    if portrait:
+        avatar["imageUrl"] = portrait
+    ch.append({"type": "row", "children": [avatar, {"type": "column", "children": [
+        text(v["name"], "title")] + ([text(who, "caption")] if who else [])}]})
     if v["stats"]:
         ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")],
                    "rows": [[k, str(x) if v["red"] else signed(x)] for k, x in v["stats"].items()]})
@@ -664,7 +675,7 @@ def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, ima
     v = view(st)
     tabs = [
         (t("tab_action"), tab_action(v, scene, actions or [], narration, image, urls)),
-        (t("tab_character"), tab_character(v)),
+        (t("tab_character"), tab_character(v, urls)),
         (t("tab_inventory"), tab_inventory(v)),
         (t("tab_quests"), tab_quests(v)),
         (t("tab_map"), tab_map(v)),
