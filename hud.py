@@ -140,9 +140,9 @@ def text(value, style=None, bold=None, color=None):
 
 
 def button(label, event, variant="outlined", data=None, collect=None, enabled=True):
-    action = {"type": "callback", "event": event}
-    if data:
-        action["data"] = data
+    # Kai drops the event name when a button sends data ("Responded with: to: markt"),
+    # so the event always travels inside the data as "action".
+    action = {"type": "callback", "event": event, "data": {"action": event, **(data or {})}}
     if collect:
         action["collectFrom"] = collect
     n = {"type": "button", "label": label, "action": action, "variant": variant}
@@ -666,7 +666,10 @@ def main(argv=None):
     p.add_argument("--look", action="append", default=[], help='"Name=English appearance" (portrait, saved once)')
     p.add_argument("--place-look", default="", help="English description of the current place (backdrop, saved once)")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--create", action="store_true", help="character-creation form")
     a = p.parse_args(argv)
+    if a.create:
+        return emit(creation_form(), a.check)
 
     try:
         guard_findings = guard.check()
@@ -726,6 +729,52 @@ def main(argv=None):
         alerts.append(alert(f"HUD-Fehler ({type(e).__name__}: {e}). Notfall-HUD angezeigt.", "HUD", "error"))
         hud = fallback_hud(alerts, a.scene, actions)
     return emit(hud, a.check)
+
+
+STAT_LABELS = {
+    "INT": "Intelligenz – Wissen, Wahrnehmung, Netz", "REF": "Reflexe – Schusswaffen, Fahren, Initiative",
+    "DEX": "Geschick – Nahkampf, Ausweichen, Schleichen", "TECH": "Technik – Reparieren, Medizin, Hardware",
+    "COOL": "Coolness – Überreden, Einschüchtern, Nerven", "WILL": "Willenskraft – Durchhalten, Konzentration",
+    "LUCK": "Glück – Punkte für knappe Würfe", "MOVE": "Bewegung – Tempo",
+    "BODY": "Konstitution – Trefferpunkte, Kraft", "EMP": "Empathie – Menschenkenntnis, Menschlichkeit",
+}
+
+
+def creation_form():
+    """Fixed character-creation form (the model never has to build UI itself).
+    The answer goes to `engine.py create "<Responded with: …>"`."""
+    sys.path.insert(0, rpgpaths.RPG_ROOT)
+    import engine
+    draft = rpgpaths.load_json(engine.DRAFT_PATH, {}) or {}
+    val = draft.get("values", {})
+    roles = engine.load_roles()
+    role_opts = [f"{r} – {d['desc']}" for r, d in roles.items()]
+    sel_role = next((o for o in role_opts if o.startswith(val.get("cc_role", "").split(" – ")[0] + " – ")), role_opts[0])
+    ch = [text("Neuer Charakter", "headline")]
+    if draft.get("errors"):
+        ch.append(alert(" ".join(draft["errors"]), "Bitte korrigieren", "error"))
+    ids = ["cc_name", "cc_handle", "cc_gender", "cc_role"] + ["cc_" + k for k in engine.STAT_KEYS] + ["cc_look"]
+    ch.append({"type": "card", "children": [
+        {"type": "text_input", "id": "cc_name", "label": "Name", "value": val.get("cc_name", "")},
+        {"type": "text_input", "id": "cc_handle", "label": "Straßenname (Handle)", "value": val.get("cc_handle", "")},
+        {"type": "radio_group", "id": "cc_gender", "label": "Geschlecht", "options": ["männlich", "weiblich"],
+         "selected": val.get("cc_gender") if val.get("cc_gender") in ("männlich", "weiblich") else "männlich"},
+        {"type": "select", "id": "cc_role", "label": "Rolle (bestimmt Start-Skills und Ausrüstung)",
+         "options": role_opts, "selected": sel_role},
+    ]})
+    sliders = [text(f"Attribute: je 2–8, zusammen genau {engine.STAT_POINTS} Punkte "
+                    f"(Standard: alle auf 6).", "caption")]
+    for k in engine.STAT_KEYS:
+        sliders.append({"type": "slider", "id": "cc_" + k, "label": f"{k} · {STAT_LABELS[k]}",
+                        "min": 2, "max": 8, "step": 1, "value": _num(val.get("cc_" + k, 6)) or 6})
+    ch.append({"type": "card", "children": sliders})
+    ch.append({"type": "card", "children": [
+        {"type": "text_input", "id": "cc_look", "label": "Aussehen (für das Porträt, gern auf Englisch)",
+         "placeholder": "z. B. young woman, silver undercut, red leather jacket", "value": val.get("cc_look", ""),
+         "multiline": True},
+    ]})
+    ch.append(button("Charakter erstellen", "create_character", "filled", collect=ids))
+    return {"type": "column", "children": ch}
 
 
 def fallback_hud(alerts, scene="", actions=None):

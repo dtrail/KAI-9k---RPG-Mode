@@ -10,7 +10,7 @@
     "handle": "Straßenname",
     "role": "Netrunner",
     "role_rank": 4,
-    "gender": "männlich / weiblich / divers – beim Setup setzen",
+    "gender": "male",
     "stats": {
       "INT": 6,
       "REF": 6,

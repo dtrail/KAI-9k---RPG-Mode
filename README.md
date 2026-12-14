@@ -157,7 +157,7 @@ Rules that matter:
 - The player character's `gender` is stored in `state.json` (set during character
   setup, e.g. `"gender": "männlich"`). When the GM speaks *for* the player character
   (`[Godis]` / `[Player_Name]`), the matching male/female voice for that engine is used.
-- **Every character has a fixed gender** (male/female/neutral) in the character
+- **Every character has a fixed gender** (male/female) in the character
   registry (`/root/rpg_save/characters.json`). It is set once — at the character's
   first appearance via the tag (`[Mira|w|ruhig, spöttisch]: ...`) or in the WebUI
   character editor — and cannot silently flip afterwards (the API answers `409`
@@ -189,7 +189,7 @@ Rules that matter:
   the deterministic pitch offset and narration style instead of burning a custom voice slot
   per one-line character.
 - Speaker-tag forms: `[Name]`, `[Name|m]`, `[Name|w|style text]`, `[Name|d]`
-  (`m`/`male`/`männlich`, `w`/`female`/`weiblich`, `d`/`neutral`/`divers`).
+  (`m`/`male`/`männlich`, `w`/`female`/`weiblich`).
   `[Narrator]` ≡ `[Erzähler]` ≡ `[GM]`; `[Player_Name]` ≡ `[Godis]` ≡ `[Runner]`.
   Unknown speakers without a gender get any-pool voice and show as `unknown`
   in the WebUI editor until you fix it.

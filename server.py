@@ -894,7 +894,7 @@ def get_index():
             <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px;">
               <input type="text" id="ch-name" placeholder="Name (z.B. Mirek)" style="flex:1; min-width:110px;">
               <select id="ch-gender" style="background:#111; color:#fff; border:1px solid #333;">
-                <option value="male">männlich</option><option value="female">weiblich</option><option value="neutral">divers/neutral</option><option value="unknown">unbekannt</option>
+                <option value="male">männlich</option><option value="female">weiblich</option><option value="unknown">unbekannt</option>
               </select>
               <input type="text" id="ch-style" placeholder="Stil (optional, z.B. leise, gehetzt)" style="flex:1; min-width:120px;">
               <button onclick="saveCharacter()" style="background:#00ffcc;color:#000;">+ Charakter speichern</button>

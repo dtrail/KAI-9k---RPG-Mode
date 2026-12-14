@@ -8,12 +8,14 @@
     python3 /root/rpg/engine.py heal <HP> | luck <points> | humanity <loss> | ip <gain>
     python3 /root/rpg/engine.py upgrade "<Skill>"            # spend IP (rules.md §10)
     python3 /root/rpg/engine.py pause|unpause|toggle         # HUD event toggle_pause
+    python3 /root/rpg/engine.py create "<Responded with: …>"  # character from the hud.py --create form
     python3 /root/rpg/engine.py discover "<Ort>"             # reveal a map node (fog of war)
     python3 /root/rpg/engine.py travel "<Ort>" [--foot]      # ONLY on the player's own wish: route over
                                                              # known places, travel events (LUCK helps)
 
 Saves with "ruleset": "neon_ash_red" use 1d10 (Cyberpunk-RED-style); older saves keep 2d6.
 """
+import math
 import os
 import random
 import re
@@ -462,6 +464,123 @@ def travel_simple(state, target, cost):
 
 
 # --------------------------------------------------------------------------
+# Character creation (form from `hud.py --create`)
+# --------------------------------------------------------------------------
+STAT_KEYS = ["INT", "REF", "DEX", "TECH", "COOL", "WILL", "LUCK", "MOVE", "BODY", "EMP"]
+STAT_POINTS = 60
+GENDERS = {"männlich": "male", "maennlich": "male", "m": "male", "male": "male",
+           "weiblich": "female", "w": "female", "f": "female", "female": "female"}
+DRAFT_PATH = os.path.join(rpgpaths.SAVE_DIR, "creation_draft.json")
+ROLES_PATH = os.path.join(rpgpaths.RPG_ROOT, "data", "roles.json")
+
+
+def load_roles():
+    return {k: v for k, v in (rpgpaths.load_json(ROLES_PATH, {}) or {}).items() if not k.startswith("_")}
+
+
+def parse_form(raw):
+    """'Responded with: action: create_character, cc_name: Vex, cc_look: tall, red hair, …' -> dict.
+    Values may contain commas, so we split on the known 'cc_…:' keys."""
+    if os.path.exists(raw):
+        with open(raw, encoding="utf-8") as f:
+            raw = f.read()
+    raw = raw.split("Responded with:", 1)[-1]
+    marks = list(re.finditer(r"(?:^|,\s*)(cc_[A-Za-z_]+|action):\s*", raw))
+    out = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(raw)
+        out[m.group(1)] = raw[m.end():end].strip()
+    return out
+
+
+def validate_form(f):
+    errors = []
+    name = f.get("cc_name", "").strip()
+    if not name:
+        errors.append("Name fehlt.")
+    if GENDERS.get(f.get("cc_gender", "").strip().lower()) is None:
+        errors.append("Geschlecht wählen (männlich oder weiblich).")
+    role = f.get("cc_role", "").split(" – ")[0].strip()
+    if role not in load_roles():
+        errors.append("Rolle wählen.")
+    stats = {}
+    for k in STAT_KEYS:
+        v = _int(f.get("cc_" + k), 0)
+        if not 2 <= v <= 8:
+            errors.append(f"{k} muss zwischen 2 und 8 liegen (ist {v}).")
+        stats[k] = v
+    total = sum(stats.values())
+    if total != STAT_POINTS:
+        errors.append(f"Attribute ergeben {total} statt {STAT_POINTS} Punkte "
+                      f"({'noch ' + str(STAT_POINTS - total) + ' verteilen' if total < STAT_POINTS else str(total - STAT_POINTS) + ' zu viel'}).")
+    return errors, name, role, stats
+
+
+def create_character(raw):
+    state = _need_state()
+    form = parse_form(raw)
+    errors, name, role, stats = validate_form(form)
+    if errors:
+        rpgpaths.save_json(DRAFT_PATH, {"values": form, "errors": errors})
+        print("NICHT ERSTELLT: " + " ".join(errors))
+        print(f"GM: Formular mit den Werten erneut zeigen: python3 {rpgpaths.RPG_ROOT}/hud.py --create")
+        return
+    pack = load_roles()[role]
+    gender = GENDERS[form["cc_gender"].strip().lower()]
+    max_hp = 10 + 5 * math.ceil((stats["BODY"] + stats["WILL"]) / 2)
+    cyber = [{"name": n, "humanity_cost": c, "effect": e} for n, c, e in pack.get("cyberware", [])]
+    max_hum = stats["EMP"] * 10
+    credits = 500
+    inventory, vehicles, deck = [], [], None
+    for item_name, kind, effect, value in pack.get("gear", []):
+        if kind == "vehicle":
+            vehicles.append(item_name)
+        elif kind == "deck":
+            deck = {"name": item_name, "bonus": effect}
+        elif item_name.endswith("Credstick") or item_name == "Credsticks":
+            credits += value
+        else:
+            item = {"name": item_name, "type": kind, "effect": effect, "value": value}
+            if kind == "weapon":
+                item["slot"] = "hands"
+            inventory.append(item)
+    look = form.get("cc_look", "").strip()
+    p = {
+        "name": name, "handle": form.get("cc_handle", "").strip() or name, "role": role, "role_rank": 4,
+        "gender": gender, "look": look, "stats": stats,
+        "hp": max_hp, "max_hp": max_hp, "luck": {"cur": stats["LUCK"], "max": stats["LUCK"]},
+        "humanity": max_hum - sum(c["humanity_cost"] for c in cyber), "max_humanity": max_hum,
+        "ip": 0, "credits": credits,
+        "armor": {"head": None, "body": {"name": "Kevlar-Jacke", "sp": 7, "max_sp": 7}},
+        "skills": dict(pack["skills"]), "cyberware": cyber, "inventory": inventory,
+        "equipped": {"head": None, "body": {"name": "Kevlar-Jacke", "bonus": "SP 7"}, "hands": None, "deck": deck},
+        "conditions": [], "death_saves": 0,
+    }
+    if vehicles:
+        p["vehicles"] = vehicles
+    if role == "Netrunner":
+        p["programs"] = ["Sword (3W6 gegen ICE)", "Armor (-4 Schaden)", "Eraser (+2 Tarnung)"]
+    state["player"] = p
+    state["character_created"] = True
+    state["paused"] = False
+    save_state(state)
+    if look:  # portrait description for the picture library (hud.py)
+        vpath = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
+        vis = rpgpaths.load_json(vpath, {}) or {}
+        key = re.sub(r"[^0-9a-zäöüß]+", "_", name.lower()).strip("_")
+        vis.setdefault("characters", {})[key] = {"name": name, "look": look}
+        vis.setdefault("locations", {})
+        rpgpaths.save_json(vpath, vis)
+    if os.path.exists(DRAFT_PATH):
+        os.remove(DRAFT_PATH)
+    print(f"ERSTELLT: {name} „{p['handle']}“ – {role}, {form['cc_gender'].strip()}. "
+          f"HP {max_hp}, Menschlichkeit {p['humanity']}, Glück {stats['LUCK']}, {credits} Cr, "
+          f"{len(p['skills'])} Skills, Ausrüstung: {', '.join(x['name'] for x in inventory) or '–'}"
+          f"{', Fahrzeug: ' + ', '.join(vehicles) if vehicles else ''}. "
+          f"Spiel läuft (paused=false). GM: jetzt die erste Szene am Startort erzählen.")
+
+
+# --------------------------------------------------------------------------
 def main(args):
     cmd = args[0] if args else ""
     a = args[1:]
@@ -489,6 +608,8 @@ def main(args):
         upgrade_skill(a[0])
     elif cmd in ("pause", "unpause", "toggle"):
         set_pause(cmd)
+    elif cmd == "create" and a:
+        create_character(" ".join(a))
     elif cmd == "discover" and a:
         discover(a[0])
     elif cmd == "travel" and a:

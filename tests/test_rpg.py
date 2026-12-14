@@ -29,6 +29,8 @@ KAI_TYPES = {
     "tabs": {"tabs", "selectedIndex"}, "quote": {"text", "source"},
     "image": {"url", "alt", "height", "aspectRatio"},
     "box": {"children", "contentAlignment"}, "avatar": {"name", "imageUrl", "size"},
+    "slider": {"label", "value", "min", "max", "step"}, "radio_group": {"label", "options", "selected"},
+    "select": {"label", "options", "selected"},
     "list": {"items", "ordered"}, "table": {"headers", "rows"}, "badge": {"value", "color"},
 }
 ACTIONS = {"callback": {"event", "data", "collectFrom"}, "open_url": {"url"}, "copy_to_clipboard": {"text"}}
@@ -876,7 +878,64 @@ class PromptLimitTests(unittest.TestCase):
     def test_handbook_covers_every_hud_event_and_command(self):
         with open(os.path.join(ROOT, "prompts", "gm_handbuch.md"), encoding="utf-8") as f:
             book = f.read()
-        for word in ("free_action", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
+        for word in ("free_action", "create_character", "hud.py --create", "engine.py create", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
                      "check", "damage", "deathsave", "heal", "luck", "humanity", "ip <", "upgrade", "discover",
                      "--look", "--place-look", "--interactive", "--tab"):
             self.assertIn(word, book)
+
+
+class CharacterCreationTests(unittest.TestCase):
+    FORM = ("Responded with: action: create_character, cc_name: Vex, cc_handle: Glitch, cc_gender: weiblich, "
+            "cc_role: Netrunner – Hackt sich durchs Netz und durch Sicherheitssysteme., cc_INT: 8, cc_REF: 7, "
+            "cc_DEX: 6, cc_TECH: 8, cc_COOL: 5, cc_WILL: 6, cc_LUCK: 5, cc_MOVE: 5, cc_BODY: {body}, cc_EMP: 6, "
+            "cc_look: young woman, neon green braids, scar")
+
+    def setUp(self):
+        import engine
+        self.engine = engine
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        for f in (engine.DRAFT_PATH, hud.VISUALS_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def run_engine(self, *args):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.engine.main(list(args))
+        return out.getvalue()
+
+    def test_form_is_valid_kai_ui_with_two_genders(self):
+        form = hud.creation_form()
+        errors = []
+        walk(form, errors)
+        self.assertEqual(errors, [])
+        dumped = json.dumps(form, ensure_ascii=False)
+        self.assertIn('"options": ["männlich", "weiblich"]', dumped)
+        self.assertNotIn("divers", dumped)
+        self.assertEqual(sum(1 for c in form["children"][2]["children"] if c["type"] == "slider"), 10)
+
+    def test_create_valid_character(self):
+        out = self.run_engine("create", self.FORM.format(body=4))
+        self.assertIn("ERSTELLT", out)
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        p = st["player"]
+        self.assertTrue(st["character_created"])
+        self.assertFalse(st["paused"])
+        self.assertEqual((p["name"], p["gender"], p["role"]), ("Vex", "female", "Netrunner"))
+        self.assertEqual(p["max_hp"], 35)  # 10 + 5 * ceil((4+6)/2)
+        self.assertEqual(p["humanity"], 58)  # EMP 6 * 10 - Neural-Link 2
+        self.assertEqual(p["look"], "young woman, neon green braids, scar")  # commas inside the value survive
+        self.assertEqual(hud.load_visuals()["characters"]["vex"]["look"], p["look"])
+
+    def test_invalid_sum_keeps_draft_for_form(self):
+        out = self.run_engine("create", self.FORM.format(body=6))
+        self.assertIn("62 statt 60", out)
+        self.assertFalse(rpgpaths.load_json(rpgpaths.STATE_PATH)["character_created"])
+        form = json.dumps(hud.creation_form(), ensure_ascii=False)
+        self.assertIn("62 statt 60", form)
+        self.assertIn('"value": "Vex"', form)
+
+    def test_buttons_carry_their_event_name(self):
+        b = hud.button("Reisen", "travel", data={"to": "markt"})
+        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt"})
+        self.assertEqual(hud.button("X", "flee")["action"]["data"], {"action": "flee"})

@@ -1,0 +1,429 @@
+{
+ "_info": "Start-Pakete für engine.py create. Skills müssen in data/skills.json stehen.",
+ "Netrunner": {
+  "desc": "Hackt sich durchs Netz und durch Sicherheitssysteme.",
+  "role_skill": "Interface",
+  "skills": {
+   "Interface": 4,
+   "Elektronik/Security": 4,
+   "Basistechnik": 4,
+   "Recherche": 4,
+   "Wahrnehmung": 4,
+   "Heimlichkeit": 4,
+   "Bildung": 3,
+   "Konzentration": 3,
+   "Pistole": 3,
+   "Ausweichen": 3,
+   "Straßenwissen": 2,
+   "Kryptographie": 2
+  },
+  "gear": [
+   [
+    "Mittlere Pistole",
+    "weapon",
+    "2W6, Magazin 12",
+    50
+   ],
+   [
+    "Cyberdeck (einfach)",
+    "deck",
+    "7 Programm-Slots",
+    500
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Neural-Link",
+    2,
+    "Voraussetzung für das Cyberdeck"
+   ]
+  ]
+ },
+ "Solo": {
+  "desc": "Profi-Kämpfer und Leibwächter.",
+  "role_skill": null,
+  "skills": {
+   "Pistole": 5,
+   "Schulterwaffen": 5,
+   "Ausweichen": 5,
+   "Faustkampf": 4,
+   "Wahrnehmung": 4,
+   "Taktik": 4,
+   "Athletik": 4,
+   "Ausdauer": 3,
+   "Heimlichkeit": 3,
+   "Einschüchtern": 3,
+   "Erste Hilfe": 2,
+   "Straßenwissen": 2
+  },
+  "gear": [
+   [
+    "Schwere Pistole",
+    "weapon",
+    "3W6, Magazin 8",
+    100
+   ],
+   [
+    "Sturmgewehr",
+    "weapon",
+    "5W6, Magazin 25",
+    500
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Reflex-Booster (leicht)",
+    4,
+    "+1 Initiative"
+   ]
+  ]
+ },
+ "Techie": {
+  "desc": "Repariert, baut und bastelt alles.",
+  "role_skill": null,
+  "skills": {
+   "Basistechnik": 5,
+   "Elektronik/Security": 5,
+   "Waffentechnik": 4,
+   "Fahrzeugtechnik": 4,
+   "Cybertechnik": 4,
+   "Wahrnehmung": 4,
+   "Schlösser knacken": 3,
+   "Sprengstoff": 3,
+   "Bildung": 3,
+   "Pistole": 3,
+   "Feilschen": 2,
+   "Ausweichen": 2
+  },
+  "gear": [
+   [
+    "Werkzeugkoffer",
+    "gear",
+    "+1 auf Technik-Proben",
+    100
+   ],
+   [
+    "Mittlere Pistole",
+    "weapon",
+    "2W6, Magazin 12",
+    50
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Werkzeughand",
+    2,
+    "eingebautes Werkzeug"
+   ]
+  ]
+ },
+ "Medtech": {
+  "desc": "Straßenarzt – hält das Team am Leben.",
+  "role_skill": null,
+  "skills": {
+   "Medizin": 4,
+   "Erste Hilfe": 5,
+   "Wissenschaft": 4,
+   "Cybertechnik": 4,
+   "Menschenkenntnis": 4,
+   "Wahrnehmung": 4,
+   "Bildung": 4,
+   "Gesprächsführung": 3,
+   "Pistole": 3,
+   "Ausweichen": 3,
+   "Konzentration": 3,
+   "Basistechnik": 2
+  },
+  "gear": [
+   [
+    "Medkit",
+    "gear",
+    "Erste Hilfe +2",
+    100
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ],
+   [
+    "Leichte Pistole",
+    "weapon",
+    "1W6, Magazin 8",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Bio-Monitor",
+    2,
+    "zeigt Vitalwerte an"
+   ]
+  ]
+ },
+ "Fixer": {
+  "desc": "Vermittler mit Kontakten in jede Richtung.",
+  "role_skill": null,
+  "skills": {
+   "Feilschen": 5,
+   "Überreden": 5,
+   "Straßenwissen": 5,
+   "Menschenkenntnis": 4,
+   "Bestechen": 4,
+   "Gesprächsführung": 4,
+   "Buchhaltung": 3,
+   "Wahrnehmung": 3,
+   "Pistole": 3,
+   "Ausweichen": 3,
+   "Etikette": 3,
+   "Einschüchtern": 2
+  },
+  "gear": [
+   [
+    "Schweres Kommlink",
+    "gear",
+    "verschlüsselt, +1 Straßenwissen",
+    100
+   ],
+   [
+    "Mittlere Pistole",
+    "weapon",
+    "2W6, Magazin 12",
+    50
+   ],
+   [
+    "Credsticks",
+    "gear",
+    "300 Cr extra",
+    300
+   ]
+  ],
+  "cyberware": []
+ },
+ "Nomad": {
+  "desc": "Fahrer und Schmuggler aus den Badlands.",
+  "role_skill": null,
+  "skills": {
+   "Fahren": 5,
+   "Fahrzeugtechnik": 4,
+   "Schulterwaffen": 4,
+   "Ortskenntnis": 4,
+   "Ausdauer": 4,
+   "Wahrnehmung": 4,
+   "Athletik": 3,
+   "Ausweichen": 3,
+   "Faustkampf": 3,
+   "Basistechnik": 3,
+   "Feilschen": 2,
+   "Straßenwissen": 2
+  },
+  "gear": [
+   [
+    "Schrotflinte",
+    "weapon",
+    "5W6, Magazin 4",
+    250
+   ],
+   [
+    "Motorrad",
+    "vehicle",
+    "Reisen kostet 1 Tick",
+    1000
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ]
+  ],
+  "cyberware": []
+ },
+ "Rockerboy": {
+  "desc": "Musiker und Rebell – bewegt die Massen.",
+  "role_skill": null,
+  "skills": {
+   "Auftreten": 5,
+   "Überreden": 4,
+   "Menschenkenntnis": 4,
+   "Gesprächsführung": 4,
+   "Einschüchtern": 4,
+   "Straßenwissen": 4,
+   "Faustkampf": 3,
+   "Ausweichen": 3,
+   "Pistole": 3,
+   "Wahrnehmung": 3,
+   "Athletik": 3,
+   "Etikette": 2
+  },
+  "gear": [
+   [
+    "Gitarre (Smart)",
+    "gear",
+    "Auftreten +1",
+    250
+   ],
+   [
+    "Mittlere Pistole",
+    "weapon",
+    "2W6, Magazin 12",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Audio-Implantat",
+    2,
+    "perfektes Gehör"
+   ]
+  ]
+ },
+ "Media": {
+  "desc": "Reporter auf der Jagd nach der Wahrheit.",
+  "role_skill": null,
+  "skills": {
+   "Recherche": 5,
+   "Gesprächsführung": 5,
+   "Wahrnehmung": 5,
+   "Menschenkenntnis": 4,
+   "Überreden": 4,
+   "Deduktion": 4,
+   "Bildung": 3,
+   "Heimlichkeit": 3,
+   "Fälschen": 2,
+   "Pistole": 3,
+   "Ausweichen": 3,
+   "Straßenwissen": 2
+  },
+  "gear": [
+   [
+    "Kamera-Drohne",
+    "gear",
+    "Aufnahmen aus der Luft",
+    500
+   ],
+   [
+    "Leichte Pistole",
+    "weapon",
+    "1W6, Magazin 8",
+    50
+   ]
+  ],
+  "cyberware": [
+   [
+    "Cyberauge (Aufnahme)",
+    2,
+    "zeichnet alles auf"
+   ]
+  ]
+ },
+ "Lawman": {
+  "desc": "Polizist oder Konzern-Sicherheit.",
+  "role_skill": null,
+  "skills": {
+   "Pistole": 5,
+   "Schulterwaffen": 4,
+   "Verhören": 4,
+   "Wahrnehmung": 4,
+   "Deduktion": 4,
+   "Fahren": 4,
+   "Taktik": 3,
+   "Faustkampf": 3,
+   "Ausweichen": 3,
+   "Bürokratie": 3,
+   "Einschüchtern": 3,
+   "Erste Hilfe": 2
+  },
+  "gear": [
+   [
+    "Schwere Pistole",
+    "weapon",
+    "3W6, Magazin 8",
+    100
+   ],
+   [
+    "Dienstmarke",
+    "gear",
+    "Autorität (manchmal)",
+    0
+   ],
+   [
+    "Stimpack",
+    "consumable",
+    "Heilt 2W6 HP",
+    50
+   ]
+  ],
+  "cyberware": []
+ },
+ "Exec": {
+  "desc": "Konzern-Manager mit Geld und Feinden.",
+  "role_skill": null,
+  "skills": {
+   "Etikette": 5,
+   "Überreden": 5,
+   "Bürokratie": 4,
+   "Buchhaltung": 4,
+   "Menschenkenntnis": 4,
+   "Gesprächsführung": 4,
+   "Bildung": 4,
+   "Bestechen": 3,
+   "Pistole": 3,
+   "Ausweichen": 3,
+   "Wahrnehmung": 3,
+   "Sprache": 2
+  },
+  "gear": [
+   [
+    "Leichte Pistole",
+    "weapon",
+    "1W6, Magazin 8",
+    50
+   ],
+   [
+    "Designeranzug",
+    "gear",
+    "Etikette +1",
+    500
+   ],
+   [
+    "Firmen-Credstick",
+    "gear",
+    "1000 Cr extra",
+    1000
+   ]
+  ],
+  "cyberware": [
+   [
+    "Biomonitor",
+    2,
+    "zeigt Vitalwerte an"
+   ]
+  ]
+ }
+}
