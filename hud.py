@@ -287,6 +287,9 @@ GENDER_HINT = re.compile(r"\b(man|woman|male|female|guy|girl|boy|lady|gentleman|
                          r"mann|frau|männlich|weiblich|junge|mädchen)\b", re.I)
 
 
+GENDER_LEAD = {"man": "a man, masculine face, male", "woman": "a woman, feminine face, female"}
+
+
 def known_gender(key, name, tag_parts, player=None):
     """Gender for a portrait: speaker tag, then the player, then the voice registry (characters.json)."""
     g = tag_parts[1].strip() if len(tag_parts) > 1 else ""
@@ -308,8 +311,11 @@ def portrait_item(name, tag_parts, player=None):
     if not look:
         style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
         look = ", ".join(x for x in (gender or "person", style) if x)
+    elif gender in GENDER_LEAD:
+        # Free picture models drift to androgynous/female faces in neon styles, even with "male" in the
+        # middle of the prompt. The gender must lead, stated plainly and with the face it implies.
+        look = f"{GENDER_LEAD[gender]}, {look}"
     elif gender and not GENDER_HINT.search(look):
-        # a look like "cyberpunk runner, neon aesthetic" says nothing about gender: the picture model guesses
         look = f"{gender}, {look}"
     return {"kind": "portrait", "key": "char:" + key, "prompt": look}
 
@@ -664,16 +670,16 @@ def scene_warning(narration):
     then the HUD shows no story and the WebUI can't voice the turn."""
     msg = None
     if not (narration or "").strip():
-        msg = ("no scene text. Write this turn's scene with speaker tags to /tmp/scene.txt and pass "
-               "--narration-file /tmp/scene.txt, otherwise the player sees no story and nothing is voiced.")
+        msg = ("no scene text (fine for a menu-only HUD). For a new scene pass --narration-file /tmp/scene.txt, "
+               "otherwise nothing is voiced. Still answer with this HUD.")
     else:
         last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
         if last.get("text") and scene_tags.normalize_scene(narration) == last["text"]:
-            msg = ("the scene text is the same as last turn. Overwrite /tmp/scene.txt with THIS turn's scene "
-                   "before calling hud.py.")
+            msg = ("same scene text as before, not voiced again (fine if you only re-created the HUD). "
+                   "Next turn, overwrite /tmp/scene.txt with the new scene first. Still answer with this HUD.")
     if msg:
-        print("GM WARNING: " + msg, file=sys.stderr)
-    return msg and ("stale" if "same as last turn" in msg else "missing")
+        print("GM NOTE: " + msg, file=sys.stderr)
+    return msg and ("stale" if msg.startswith("same scene text") else "missing")
 
 
 def write_latest_scene(narration, v):
@@ -769,9 +775,9 @@ def main(argv=None):
         if a.narration_file:
             with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
                 narration = f.read()
+        # Only a note to the GM: re-creating the HUD in the same turn (tab, pause, WebUI start) legitimately
+        # repeats or leaves out the scene, so this must never block the answer.
         problem = None if a.check else scene_warning(narration)
-        if problem:  # visible too: the GM sees it in the output, the player knows why nothing is voiced
-            alerts.append(alert(t("scene_stale") if problem == "stale" else t("scene_missing"), t("scene"), "warning"))
         if narration and problem != "stale":  # never re-send an old scene to the WebUI (it would be voiced again)
             write_latest_scene(narration, view(st))
     except Exception as e:  # missing scene file etc.: show it, keep the HUD

@@ -628,7 +628,7 @@ class VisualNovelTests(unittest.TestCase):
         items = hud.scene_visual_items(st, hud.view(st), self.NARR)
         by = {i["key"]: i for i in items}
         self.assertEqual(by["loc:safehouse"]["prompt"], "rusty safehouse, bunk bed")
-        self.assertEqual(by["char:mira"]["prompt"], "woman, silver undercut")
+        self.assertEqual(by["char:mira"]["prompt"], "a woman, feminine face, female, woman, silver undercut")
         self.assertEqual(by["char:dex"]["prompt"], "man")
         self.assertEqual(len(items), 4)  # place + Mira + player + Dex
 
@@ -882,7 +882,7 @@ class PromptLimitTests(unittest.TestCase):
             book = f.read()
         for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create", "engine.py create", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
                      "check", "damage", "deathsave", "heal", "luck", "humanity", "ip <", "upgrade", "discover",
-                     "--look", "--place-look", "GM WARNING", "--tab"):
+                     "--look", "--place-look", "GM NOTE", "--tab"):
             self.assertIn(word, book)
 
 
@@ -1136,12 +1136,12 @@ class NormalChatVnTests(unittest.TestCase):
 
     def test_missing_and_stale_scene_warn_the_gm(self):
         _, err = self.run_hud("--scene", "x")
-        self.assertIn("GM WARNING: no scene text", err)
+        self.assertIn("GM NOTE: no scene text", err)
         self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
         first = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"]
         out, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
-        self.assertIn("same as last turn", err)
-        self.assertIn("last turn's scene again", out)  # visible alert
+        self.assertIn("same scene text as before", err)
+        self.assertNotIn("/tmp/scene.txt", out)  # only a note to the GM, the HUD stays clean
         self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], first)  # not re-sent to the WebUI
         _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: Two.")
         self.assertEqual(err, "")
@@ -1152,9 +1152,7 @@ class PlayerPortraitTests(unittest.TestCase):
         st = red_state("en") | {"character_created": True}
         st["player"] = dict(st.get("player") or {}, name="Kade", look="tall, red hair", gender="male")
         items = hud.scene_visual_items(st, hud.view(st), "[Narrator]: Rain.")
-        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "man, tall, red hair"}, items)
-        st["player"]["look"] = "tall woman, red hair"  # gender already in the look: unchanged
-        self.assertIn("tall woman, red hair", [i["prompt"] for i in hud.scene_visual_items(st, hud.view(st), "")])
+        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "a man, masculine face, male, tall, red hair"}, items)
         h = hud.build_hud(st, urls={"char:kade": "http://x/kade.png"})
         tab = h["children"][-1]["tabs"][1]["children"]
         self.assertEqual(tab[0]["children"][0]["imageUrl"], "http://x/kade.png")

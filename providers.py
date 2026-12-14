@@ -327,7 +327,7 @@ def image_path(iid):
 def full_prompt(kind, prompt, sett):
     style = sett.get("image_style", DEFAULT_IMAGE_STYLE)
     if kind == "portrait":
-        prompt = f"character portrait, head and shoulders, looking at the viewer, {prompt}"
+        prompt = f"portrait of {prompt}, head and shoulders, looking at the viewer"
     elif kind == "location":
         prompt = f"establishing shot of a place, scenery only, no people, {prompt}"
     return f"{prompt.strip()}, {style}" if style else prompt.strip()

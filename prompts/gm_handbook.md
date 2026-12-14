@@ -60,7 +60,7 @@ The game runs only in Kai's normal chat; Kai's interactive mode is NOT supported
 - `--alert "Title|Text|success"` (info/success/warning/error), e.g. for check results
 - `--tab action|character|inventory|quests|map|settings` opens a tab
 - The scene from `--narration-file` is shown inside the HUD (narrator text, dialogue cards with portraits). Your answer is ONLY the kai-ui block.
-- `GM WARNING: no scene text` / `same as last turn` → write this turn's scene to `/tmp/scene.txt`, run `hud.py` again.
+- `GM NOTE: no scene text` / `same scene text as before` is only a reminder (fine when you just re-created the HUD for a tab, pause or WebUI). ALWAYS still answer with the printed HUD; next turn write the new scene to `/tmp/scene.txt` first.
 - Pictures (only if switched on in the WebUI; painted once and reused):
   `--look "Name=<look in English>"` for every NEW character, `--place-look "<backdrop in English, no people>"` on the first visit of a place.
 

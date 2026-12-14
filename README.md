@@ -89,7 +89,7 @@ budget, which a few evenings of play use up. Exact free limits change often; che
    - then the actions and the free-action field.
 5. The WebUI voices exactly that scene.
 
-If the GM forgets the scene text or reuses the old one, `hud.py` warns it (`GM WARNING`) and it runs the turn again.
+If the GM forgets the scene text or reuses the old one, `hud.py` reminds it (`GM NOTE`), and an old scene is never voiced twice.
 
 **Pause / resume:** the button in the HUD (⚡ Action tab), or type "pause" / "resume". The heartbeat does nothing while paused.
 

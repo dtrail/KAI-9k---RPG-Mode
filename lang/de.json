@@ -269,8 +269,6 @@
   "w_battery": "Android beendet Browser im Hintergrund, um Akku zu sparen, und die Vertonung bricht dann mitten in der Szene ab. Stell deinen Browser auf uneingeschränkt: Einstellungen → Apps → [dein Browser] → Akku → „Nicht eingeschränkt“. Dasselbe für die Kai-App, falls Heartbeat-Ereignisse ausbleiben.",
   "w_battery_ok": "Verstanden",
   "restart_webui": "WebUI neu starten",
-  "scene_missing": "Diese Runde kam kein Szenentext, daher kann nichts vertont werden. Der GM muss die Szene nach /tmp/scene.txt schreiben und das HUD neu erstellen.",
-  "scene_stale": "Der GM hat die Szene der letzten Runde erneut geschickt, sie wurde nicht noch einmal vertont. Der GM muss die Szene dieser Runde nach /tmp/scene.txt schreiben und das HUD neu erstellen.",
   "w_restart": "🔄 WebUI neu starten",
   "w_restarting": "WebUI startet neu…",
   "w_restart_failed": "Neustart fehlgeschlagen – siehe /root/rpg_save/webui.log"

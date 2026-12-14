@@ -269,8 +269,6 @@
   "w_battery": "Android stops browsers in the background to save battery, and the narration then stops mid-scene. Set your browser to unrestricted: Settings → Apps → [your browser] → Battery → \"Unrestricted\". Do the same for the Kai app if heartbeat events stop arriving.",
   "w_battery_ok": "Got it",
   "restart_webui": "Restart WebUI",
-  "scene_missing": "No scene text this turn, so nothing can be voiced. The GM must write the scene to /tmp/scene.txt and create the HUD again.",
-  "scene_stale": "The GM sent last turn's scene again, so it was not voiced again. The GM must write this turn's scene to /tmp/scene.txt and create the HUD again.",
   "w_restart": "🔄 Restart WebUI",
   "w_restarting": "Restarting WebUI…",
   "w_restart_failed": "Restart failed – see /root/rpg_save/webui.log"
