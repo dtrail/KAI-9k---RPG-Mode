@@ -1149,7 +1149,9 @@ class PlayerPortraitTests(unittest.TestCase):
         st = red_state("en") | {"character_created": True}
         st["player"] = dict(st.get("player") or {}, name="Kade", look="tall, red hair", gender="male")
         items = hud.scene_visual_items(st, hud.view(st), "[Narrator]: Rain.")
-        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "tall, red hair"}, items)
+        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "man, tall, red hair"}, items)
+        st["player"]["look"] = "tall woman, red hair"  # gender already in the look: unchanged
+        self.assertIn("tall woman, red hair", [i["prompt"] for i in hud.scene_visual_items(st, hud.view(st), "")])
         h = hud.build_hud(st, urls={"char:kade": "http://x/kade.png"})
         tab = h["children"][-1]["tabs"][1]["children"]
         self.assertEqual(tab[0]["children"][0]["imageUrl"], "http://x/kade.png")

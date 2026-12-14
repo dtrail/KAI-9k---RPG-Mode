@@ -283,15 +283,34 @@ def location_item(st):
     return {"kind": "location", "key": "loc:" + key, "prompt": look}
 
 
+GENDER_HINT = re.compile(r"\b(man|woman|male|female|guy|girl|boy|lady|gentleman|androgynous|"
+                         r"mann|frau|männlich|weiblich|junge|mädchen)\b", re.I)
+
+
+def known_gender(key, name, tag_parts, player=None):
+    """Gender for a portrait: speaker tag, then the player, then the voice registry (characters.json)."""
+    g = tag_parts[1].strip() if len(tag_parts) > 1 else ""
+    if not g and player:
+        g = str(player.get("gender", ""))
+    if not g:
+        reg = rpgpaths.load_json(os.path.join(rpgpaths.SAVE_DIR, "characters.json"), {}) or {}
+        rec = reg.get(key) or next((r for r in reg.values() if isinstance(r, dict)
+                                    and subject_key(str(r.get("name", ""))) == key), {})
+        g = str((rec or {}).get("gender", ""))
+    return GENDER_WORDS.get(g.lower())
+
+
 def portrait_item(name, tag_parts, player=None):
     key = subject_key(name)
     vis = load_visuals()["characters"].get(key, {})
     look = vis.get("look") or (player or {}).get("look")
+    gender = known_gender(key, name, tag_parts, player)
     if not look:
-        g = tag_parts[1] if len(tag_parts) > 1 else str((player or {}).get("gender", ""))
-        gender = GENDER_WORDS.get(g.strip().lower(), "person")
         style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
-        look = f"{gender}, {style}" if style else gender
+        look = ", ".join(x for x in (gender or "person", style) if x)
+    elif gender and not GENDER_HINT.search(look):
+        # a look like "cyberpunk runner, neon aesthetic" says nothing about gender: the picture model guesses
+        look = f"{gender}, {look}"
     return {"kind": "portrait", "key": "char:" + key, "prompt": look}
 
 
