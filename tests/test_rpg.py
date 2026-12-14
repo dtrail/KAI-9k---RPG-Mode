@@ -527,3 +527,51 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(self.providers.gen_pollinations("x", {}), b"img")
         self.assertEqual(h.call_count, 2)
         sl.assert_called_once_with(5)
+
+
+class SaveGuardTests(unittest.TestCase):
+    def setUp(self):
+        import savecheck
+        self.sc = savecheck
+        shutil.rmtree(savecheck.BACKUP_DIR, ignore_errors=True)
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+
+    def test_values_repaired_and_backed_up(self):
+        st = red_state()
+        st["player"].update(hp=99, credits="1.200 Cr")
+        st["player"]["stats"]["REF"] = "7 (verbessert)"
+        st["paused"] = "false"
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        fixed, msgs = self.sc.check()
+        self.assertEqual((fixed["player"]["hp"], fixed["player"]["credits"]), (40, 1200))
+        self.assertEqual(fixed["player"]["stats"]["REF"], 7)
+        self.assertIs(fixed["paused"], False)
+        self.assertTrue(msgs)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["hp"], 40)
+        self.assertEqual(len(self.sc._backups()), 1)
+        self.sc.check()  # unchanged -> no extra backup
+        self.assertEqual(len(self.sc._backups()), 1)
+
+    def test_broken_file_restored_from_backup(self):
+        self.sc.check()
+        with open(rpgpaths.STATE_PATH, "w") as f:
+            f.write('{"player": {"hp": 3')
+        st, msgs = self.sc.check()
+        self.assertEqual(st["player"]["hp"], 40)
+        self.assertIn("wiederhergestellt", msgs[0])
+
+    def test_hud_never_breaks(self):
+        with open(rpgpaths.STATE_PATH, "w") as f:
+            f.write("{kaputt")
+        out = subprocess.run([sys.executable, os.path.join(ROOT, "hud.py"), "--scene", "x"],
+                             capture_output=True, text=True, env=dict(os.environ)).stdout.split("\n")
+        ui = json.loads(out[1])
+        errors = []
+        walk(ui, errors)
+        self.assertEqual(errors, [])
+        self.assertIn("Spielstand", json.dumps(ui, ensure_ascii=False))
+        with mock.patch.object(hud, "build_hud", side_effect=KeyError("boom")), \
+                mock.patch("sys.stdout", io.StringIO()) as o:
+            rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+            hud.main(["--scene", "y"])
+        self.assertIn("Notfall-HUD", o.getvalue())

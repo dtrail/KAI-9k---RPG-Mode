@@ -32,6 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402
 import mapview  # noqa: E402
+import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
@@ -541,11 +542,10 @@ def main(argv=None):
     except Exception as e:  # the guard must never break the HUD
         guard_findings = [f"Guard-Fehler: {e}"]
 
-    st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-    if not isinstance(st, dict):
-        print(f"FEHLER: {rpgpaths.STATE_PATH} fehlt oder ist kein gültiges JSON. "
-              f"Erst `python3 {rpgpaths.RPG_ROOT}/engine.py init` ausführen.", file=sys.stderr)
-        return 1
+    try:
+        st, save_msgs = savecheck.check()
+    except Exception as e:  # the save guard must never break the HUD either
+        st, save_msgs = rpgpaths.load_json(rpgpaths.STATE_PATH), [f"Spielstand-Prüfung fehlgeschlagen: {e}"]
     try:
         actions = json.loads(a.actions) if a.actions.strip() else []
         if not isinstance(actions, list):
@@ -554,6 +554,13 @@ def main(argv=None):
         print(f"FEHLER in --actions: {e}", file=sys.stderr)
         actions = []
 
+    alerts = [parse_alert(x) for x in a.alert]
+    alerts += [alert(m, "Spielstand-Wächter", "warning") for m in save_msgs]
+    if not isinstance(st, dict):
+        alerts.append(alert(f"Kein lesbarer Spielstand in {rpgpaths.STATE_PATH}. GM: "
+                            f"`python3 {rpgpaths.RPG_ROOT}/engine.py init` ausführen.", "Spielstand fehlt", "error"))
+        return emit(fallback_hud(alerts, a.scene), a.check)
+
     narration = a.narration
     if a.narration_file:
         with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
@@ -561,7 +568,6 @@ def main(argv=None):
     if narration:
         write_latest_scene(narration, view(st))
 
-    alerts = [parse_alert(x) for x in a.alert]
     image, image_err = request_image(a.image)
     if image_err:
         alerts.append(alert(image_err, "Szenenbild", "info"))
@@ -569,10 +575,31 @@ def main(argv=None):
         alerts.append(alert("Der Spielcode wurde während des Spiels verändert und automatisch "
                             "wiederhergestellt: " + "; ".join(guard_findings),
                             "Code-Schutz", "error"))
-    hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image)
-    if a.check:
-        print(f"OK: {len(json.dumps(hud))} Bytes, {len(hud['children'][-1]['tabs'])} Tabs, "
-              f"WebUI {'online' if webui_running() else 'offline'}")
+    try:
+        hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive, image)
+    except Exception as e:  # an odd save must never cost the player the HUD
+        alerts.append(alert(f"HUD-Fehler ({type(e).__name__}: {e}). Notfall-HUD angezeigt.", "HUD", "error"))
+        hud = fallback_hud(alerts, a.scene, actions)
+    return emit(hud, a.check)
+
+
+def fallback_hud(alerts, scene="", actions=None):
+    """Minimal HUD that always renders: alerts, scene, actions, free input."""
+    ch = list(alerts)
+    if scene:
+        ch.append(text(scene, "body"))
+    btns = [button(x.get("label", "?"), x.get("event", "action"), "filled") for x in (actions or []) if isinstance(x, dict)]
+    if btns:
+        ch.append({"type": "column", "children": btns})
+    ch.append({"type": "text_input", "id": "free_action", "label": "Freie Aktion"})
+    ch.append(button("Ausführen", "free_action", "filled", collect=["free_action"]))
+    return {"type": "column", "children": ch}
+
+
+def emit(hud, check_only=False):
+    if check_only:
+        tabs = hud["children"][-1].get("tabs", []) if hud.get("children") else []
+        print(f"OK: {len(json.dumps(hud))} Bytes, {len(tabs)} Tabs, WebUI {'online' if webui_running() else 'offline'}")
         return 0
     print("```kai-ui")
     print(json.dumps(hud, ensure_ascii=False, separators=(",", ":")))

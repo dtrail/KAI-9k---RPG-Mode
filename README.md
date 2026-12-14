@@ -201,6 +201,11 @@ the Web-UI asks the providers which TTS models your key can actually use
 Pick per scene/budget in the Web-UI settings. A stored model name that is not a
 TTS model (e.g. an old `gemini-1.5-flash` setting) falls back to the cheap default.
 
+> 💡 **Using Gemini for voices? Create a second API key with a different Google account.**
+> Free-tier limits are counted per Google Cloud project/account. If the game master (chat model)
+> and the voices use the same key, both draw from the same quota, and the voices can use up the
+> quota your game needs (or the other way round). A separate key from another account keeps them apart.
+
 ### 🆓 Free voice options (no or free-tier keys)
 
 | Engine (WebUI) | Cost | Key | Notes |
