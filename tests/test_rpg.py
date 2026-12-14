@@ -862,3 +862,21 @@ class ReviewRegressionTests(unittest.TestCase):
 def urllib_request():
     import urllib.request
     return urllib.request.Request("http://127.0.0.1:9/")
+
+
+class PromptLimitTests(unittest.TestCase):
+    """Kai's Soul and Heartbeat editors accept at most 4000 characters (AgentSettings.kt / HeartbeatSection.kt)."""
+
+    def test_prompts_fit_into_kai(self):
+        for name in ("soul.txt", "heartbeat.md"):
+            with open(os.path.join(ROOT, "prompts", name), encoding="utf-8") as f:
+                n = len(f.read())
+            self.assertLessEqual(n, 3900, f"{name} has {n} characters, Kai allows 4000")
+
+    def test_handbook_covers_every_hud_event_and_command(self):
+        with open(os.path.join(ROOT, "prompts", "gm_handbuch.md"), encoding="utf-8") as f:
+            book = f.read()
+        for word in ("free_action", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
+                     "check", "damage", "deathsave", "heal", "luck", "humanity", "ip <", "upgrade", "discover",
+                     "--look", "--place-look", "--interactive", "--tab"):
+            self.assertIn(word, book)
