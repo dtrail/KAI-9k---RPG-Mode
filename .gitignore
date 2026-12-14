@@ -1,7 +1,16 @@
 # Personal game saves & logs (ignored so local play never conflicts with public repo)
 state.json
 log.md
+settings.json
+latest_scene.json
 
-# Temporary helper scripts
-*.py
+# Secrets / local config
+.env
+
+# Python junk
+__pycache__/
+*.pyc
+
+# Local scratch files
 screenshots_b64.txt
+update_readme*.py

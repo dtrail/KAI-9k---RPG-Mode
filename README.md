@@ -87,3 +87,96 @@ Your save files under `/root/rpg_save/` remain completely untouched and are neve
 - Multiplayer via self-hosted local server (FastAPI / WebSockets) in Kai's Alpine environment, shareable over LAN or exposed via SSH tunnel / secured internet access.
 - Dynamic audio system (`/music/ambient/` and `/music/combat/`).
 - Local image generation via `llama.cpp` / small diffusion models.
+
+---
+
+## 🔊 TTS Voice Audio (Web-UI)
+
+The optional web front-end (`server.py`, FastAPI on port 8000) can narrate the latest
+in-chat scene with per-character voices. The in-chat HUD (`kai-ui`) remains the primary
+interface — the Web-UI is only needed for audio/settings.
+
+### 🔋 Android battery optimisation — important!
+
+> **Exclude your browser app from battery optimisation** (Android: *Settings → Apps →
+> [Browser] → Battery → "Unrestricted"*). Otherwise Android may kill the browser /
+> background process while the Web-UI is running, and TTS playback, the heartbeat
+> scene check and the poll-based auto-narration will silently stop mid-scene.
+> Same applies to the Kai app itself if heartbeat events seem to stop arriving.
+
+### 🗣️ Speaker-tag scene format
+
+Every GM scene stored for narration uses explicit speaker tags:
+
+```
+[Erzähler]: Godis lays 400 credits on the scratched counter of Glitch & Co.
+[Dex]: "Good choice, runner. The Mk.III has serious punch in the subnet."
+[Erzähler]: He slides the new cyberdeck across the counter.
+```
+
+Rules that matter:
+
+1. **After every NPC line, set `[Erzähler]:` again.** Without it the parser keeps
+   narrating in the NPC's voice — the narrator "stays Dex".
+2. **Untagged text before the first tag** is narrated as `[Erzähler]`.
+3. Recognised tags: `[Erzähler]` / `[GM]`, `[Godis]` / `[Runner]`, plus any NPC name
+   (e.g. `[Dex]`, `[Shiro]`) that has a voice mapping. Unknown tags fall back to the
+   narrator voice — so introduce new NPCs with a mapping entry (see below).
+4. The Web-UI narrates the **latest** scene (`/root/rpg_save/latest_scene.json`), not an
+   older buffer. If you hear an old shop-entry text, the scene file has not been
+   updated yet — trigger a fresh scene first, then press *"Letzte Szene vertonen"*.
+
+### 🎭 Character voices & gender
+
+- The player character's `gender` is stored in `state.json` (set during character
+  setup, e.g. `"gender": "männlich"`). When the GM speaks *for* the player character
+  (`[Godis]`), the matching male/female voice for that engine is used.
+- Each speaker key can have its own voice:
+  - **Gemini:** prebuilt voice names (`gemini_voices` in settings, defaults:
+    narrator `Kore`, Dex `Charon`, Shiro `Zephyr`, Godis `Puck`).
+  - **ElevenLabs:** voice IDs (`elevenlabs_voices`), defaults: Adam / Sam / Arnold / Domi.
+- Voice IDs are finite (especially without a subscription). For minor NPCs it is
+  perfectly fine — and much cheaper — to **reuse a base voice** and differentiate via
+  the character name/tag and narration style instead of burning a custom voice slot
+  per one-line character.
+
+### 🎚️ Model selection & cost control
+
+Defaults always favour the **cheapest adequate model**:
+
+| Provider | Cheap / default | High-end (more $$$) |
+|----------|-----------------|----------------------|
+| Gemini | `gemini-1.5-flash` | `gemini-3.8-flash-tts` |
+| ElevenLabs | `eleven_multilingual_v2`, `eleven_turbo_v2_5` | `eleven_v4` |
+
+Gemini's flash TTS sounds noticeably better than ElevenLabs v2 in many cases, while
+ElevenLabs v4 is the quality ceiling. Pick per scene/budget in the Web-UI settings.
+
+### 💳 Subscription checkbox
+
+Tick **"ElevenLabs Creator / Pro subscription active"** if you have a paid plan:
+custom voices are then available and rate limits are higher. Without a subscription,
+stick to the built-in library voices. The checkbox is purely informational for
+rate-limit/voice planning — the actual entitlement is enforced by the provider.
+
+### 🔑 API keys & security
+
+- Keys are entered in the Web-UI settings and stored **only locally** in
+  `/root/rpg_save/settings.json` — never in the repo (`settings.json` is gitignored).
+- Key inputs are password fields, not plain text.
+- Save isolation: code lives in `/root/rpg`, all save data (state, keys, latest scene)
+  in `/root/rpg_save`. `git pull` never touches your save.
+
+### ▶️ Playing audio without double playback
+
+`playLatest()` stops any currently playing `Audio` instance before starting a new one.
+If you ever hear echo/delayed double narration, hard-reload the Web-UI (the frontend
+script is served inline from `server.py`, and the server must be restarted after edits):
+
+```bash
+pkill -f "uvicorn server:app"; cd /root/rpg && \
+  nohup python3 -m uvicorn server:app --host 127.0.0.1 --port 8000 > /tmp/uvicorn.log 2>&1 &
+```
+
+Note: the map intentionally lives **only** in the in-chat `kai-ui` HUD
+(Shop / Quest Board / Map / Stats / Inventory tabs) — there is no map tab in the Web-UI.

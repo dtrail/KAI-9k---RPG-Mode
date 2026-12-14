@@ -10,5 +10,9 @@
   "world_tick": 0,
   "paused": false,
   "pending_events": [],
-  "inventory": ["Starting Item 1", "Starting Item 2"]
+  "inventory": [
+    "Starting Item 1",
+    "Starting Item 2"
+  ],
+  "gender": "m\u00e4nnlich / weiblich / divers \u2014 beim Setup setzen"
 }
