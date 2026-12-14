@@ -16,3 +16,6 @@ screenshots_b64.txt
 update_readme*.py
 characters.json
 voice_catalog.json
+
+# Atomic-write temp files
+*.tmp

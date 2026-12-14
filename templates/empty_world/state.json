@@ -1,18 +1,56 @@
 {
-  "name": "Character Name",
-  "archetype": "Class / Role",
-  "hp": 10,
-  "max_hp": 10,
-  "essenz": 6.0,
-  "credits": 100,
-  "xp": 0,
-  "location": "Starting Location Name",
+  "campaign": "World Name",
+  "paused": true,
+  "character_created": false,
   "world_tick": 0,
-  "paused": false,
+  "world_time": "Day 1, 08:00",
+  "player": {
+    "name": "Character Name",
+    "archetype": "Class / Role",
+    "gender": "männlich / weiblich / divers — beim Setup setzen",
+    "hp": 12,
+    "max_hp": 12,
+    "essence": 6.0,
+    "max_essence": 6.0,
+    "edge": 2,
+    "max_edge": 3,
+    "armor": 0,
+    "credits": 100,
+    "xp": 0,
+    "stats": {
+      "KOER": 0,
+      "REF": 0,
+      "TEC": 0,
+      "VER": 0,
+      "PRAE": 0
+    },
+    "skills": {},
+    "conditions": [],
+    "cyberware": [],
+    "inventory": [
+      {
+        "name": "Stimpack",
+        "type": "consumable",
+        "qty": 1,
+        "effect": "Heilt 1d6+2 HP",
+        "value": 60
+      }
+    ],
+    "equipped": {
+      "head": null,
+      "body": null,
+      "hands": null,
+      "deck": null
+    }
+  },
+  "location": {
+    "name": "Starting Location",
+    "danger_level": 1,
+    "notes": ""
+  },
+  "quests": [],
+  "factions": {},
   "pending_events": [],
-  "inventory": [
-    "Starting Item 1",
-    "Starting Item 2"
-  ],
-  "gender": "m\u00e4nnlich / weiblich / divers \u2014 beim Setup setzen"
+  "log_entries": [],
+  "available_jobs": []
 }

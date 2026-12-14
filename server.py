@@ -13,17 +13,23 @@ import wave
 import io
 from urllib.parse import quote
 
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rpgpaths  # noqa: E402
+import scene_tags  # noqa: E402
+
 app = FastAPI()
 
-# Ensure directories
-os.makedirs("/root/rpg_save", exist_ok=True)
-os.makedirs("/root/rpg_save/assets", exist_ok=True)
+STATE_PATH = rpgpaths.STATE_PATH
+SETTINGS_PATH = rpgpaths.SETTINGS_PATH
+LATEST_SCENE_PATH = rpgpaths.LATEST_SCENE_PATH
+CHARACTERS_PATH = rpgpaths.CHARACTERS_PATH
+VOICE_CATALOG_PATH = rpgpaths.VOICE_CATALOG_PATH
 
-STATE_PATH = "/root/rpg_save/state.json"
-SETTINGS_PATH = "/root/rpg_save/settings.json"
-LATEST_SCENE_PATH = "/root/rpg_save/latest_scene.json"
-CHARACTERS_PATH = "/root/rpg_save/characters.json"
-VOICE_CATALOG_PATH = "/root/rpg_save/voice_catalog.json"
+# Cheapest adequate model first. The WebUI replaces these lists with the
+# models the provider actually offers for the stored key (/api/models).
+GEMINI_TTS_MODELS = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]
+ELEVEN_MODELS = ["eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_v2", "eleven_v3"]
 
 DEFAULT_SETTINGS = {
     "audio_enabled": False,
@@ -42,7 +48,10 @@ DEFAULT_SETTINGS = {
         "shiro": "VR6AewLTigWG4xSOukaG", # Arnold
         "godis": "AZnzlk1XvdvUeBnXmlld" # Domi
     },
-    "visual_novel_mode": True
+    "visual_novel_mode": True,
+    "auto_narrate": True,
+    "gemini_model": GEMINI_TTS_MODELS[0],
+    "eleven_model": "eleven_multilingual_v2",
 }
 
 
@@ -63,7 +72,7 @@ DEFAULT_SETTINGS = {
 
 GENDER_ALIASES = {
     "m": "male", "male": "male", "männlich": "male", "maennlich": "male", "mann": "male",
-    "w": "female", "female": "female", "weiblich": "female", "frau": "female",
+    "w": "female", "f": "female", "female": "female", "weiblich": "female", "frau": "female",
     "d": "neutral", "neutral": "neutral", "divers": "neutral", "nb": "neutral", "nonbinary": "neutral",
     "gm": "neutral", "erzähler": "neutral", "erzaehler": "neutral", "narrator": "neutral",
 }
@@ -76,7 +85,7 @@ SPEAKER_ALIASES = {
 
 # Gemini prebuilt voices with known genders (fallback catalog; the GGUF of
 # voice names is stable). Pitch is NOT a parameter on Gemini, so pitch/stylistic
-# variation goes through speech_metadata.style instead (see call_gemini_tts).
+# variation goes through a spoken style direction instead (see call_gemini_tts).
 GEMINI_VOICE_GENDERS = {
     # male
     "Puck": "male", "Charon": "male", "Fenrir": "male", "Orus": "male",
@@ -532,31 +541,9 @@ def pitch_shift_pcm16(pcm, factor):
     return out.tobytes()
 
 
+rpgpaths.ensure_save_dir()
 if not os.path.exists(SETTINGS_PATH):
-    with open(SETTINGS_PATH, "w") as f:
-        json.dump(DEFAULT_SETTINGS, f, indent=2)
-
-if not os.path.exists(STATE_PATH):
-    default_state = {
-        "name": "Godis",
-        "archetype": "Netrunner",
-        "gender": "männlich",
-        "hp": 11,
-        "max_hp": 11,
-        "essenz": 5.5,
-        "credits": 500,
-        "xp": 3,
-        "luck": 3,
-        "location": "Sektor 1 – Neon Shroud Safehouse",
-        "world_tick": 19,
-        "paused": True,
-        "pending_events": [],
-        "inventory": ["Torso: Kevlar-Vest (+1 Rüstung)", "Cyberdeck Mk.II (+1 Hacking)", "Stimpack", "Billiges Kommlink"],
-        "discovered_sectors": ["Sektor 1 – Neon Shroud Safehouse", "Sektor 6 – Drossel-Gasse"],
-        "vehicles": []
-    }
-    with open(STATE_PATH, "w") as f:
-        json.dump(default_state, f, indent=2)
+    rpgpaths.save_json(SETTINGS_PATH, DEFAULT_SETTINGS)
 
 class TTSRequest(BaseModel):
     text: str
@@ -570,12 +557,13 @@ class TTSSceneRequest(BaseModel):
 
 
 def load_json(path):
-    with open(path, "r") as f:
-        return json.load(f)
+    data = rpgpaths.load_json(path)
+    if data is None:
+        raise HTTPException(status_code=500, detail=f"{os.path.basename(path)} fehlt oder ist kein gültiges JSON")
+    return data
 
 def save_json(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2)
+    rpgpaths.save_json(path, data)
 
 
 def wav_header(sample_rate=24000, channels=1, sample_width=2, data_size=0):
@@ -604,75 +592,76 @@ def strip_wav_header(data: bytes) -> bytes:
     return data
 
 
-def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = "gemini-3.8-flash-tts", style: str = "") -> bytes:
-    """Ruft Gemini Flash TTS auf und gibt WAV/PCM-Audio zurück.
+def _http_json(req, timeout=60):
+    """urlopen that surfaces the provider's error body instead of a bare 'HTTP Error 400'."""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(), resp.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")[:500]
+        raise HTTPException(status_code=502, detail=f"HTTP {e.code}: {body}")
+    except urllib.error.URLError as e:
+        raise HTTPException(status_code=502, detail=f"Netzwerkfehler: {e.reason}")
 
-    Pitch/style control: Gemini has no numeric pitch parameter - the delivery
-    style travels in parts[].speech_metadata.style (newer models) and, as a
-    fallback for older models, as a short direction prefix. AUDIO_L16 is
-    requested explicitly so the chunk-joining pipeline (strip_wav_header)
-    keeps working across model generations.
+
+def call_gemini_tts(text: str, voice_name: str, api_key: str, model: str = GEMINI_TTS_MODELS[0], style: str = ""):
+    """Gemini TTS -> (raw PCM16 mono bytes, sample_rate).
+
+    Gemini has no pitch/style parameter: delivery is steered by a short
+    natural-language direction in front of the text ("Say calmly: ...").
+    The API answers with inline audio/L16 PCM (24 kHz by default).
     """
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    part = {"text": text}
-    if style:
-        part["speech_metadata"] = {"style": style}
+    prompt = f"Say in this tone ({style}): {text}" if style else text
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='-._')}:generateContent"
     payload = {
-        "contents": [{"parts": [part]}],
+        "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
-            "responseFormat": {"audio": {"mimeType": "AUDIO_L16"}},
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {
-                        "voiceName": voice_name
-                    }
-                }
-            }
-        }
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+        },
     }
     req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        raw = resp.read()
-        try:
-            j = json.loads(raw)
-            parts = j.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            for pt in parts:
-                inline = pt.get("inlineData", {})
-                if inline and inline.get("mimeType", "").startswith("audio/"):
-                    return base64.b64decode(inline.get("data", ""))
-            # Surface API errors instead of returning the JSON as "audio".
-            err = j.get("error") or {}
-            raise HTTPException(status_code=502, detail=f"Gemini TTS returned no audio inline data: {err.get('message', 'unknown')}")
-        except HTTPException:
-            raise
-        except json.JSONDecodeError:
-            return raw
+        url, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
+    raw, _ctype = _http_json(req)
+    j = json.loads(raw)
+    for pt in (j.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
+        inline = pt.get("inlineData") or {}
+        mime = inline.get("mimeType", "")
+        if inline.get("data") and mime.startswith("audio/"):
+            m = re.search(r"rate=(\d+)", mime)
+            return strip_wav_header(base64.b64decode(inline["data"])), int(m.group(1)) if m else 24000
+    err = (j.get("error") or {}).get("message") or json.dumps(j)[:300]
+    raise HTTPException(status_code=502, detail=f"Gemini TTS lieferte kein Audio: {err}")
 
 
 def call_elevenlabs_tts(text: str, voice_id: str, api_key: str, model_id: str = "eleven_multilingual_v2", voice_settings=None) -> bytes:
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{quote(str(voice_id), safe='')}"
-    body = {"text": text, "model_id": model_id, "output_format": "mp3_44100_128"}
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{quote(str(voice_id), safe='')}?output_format=mp3_44100_128"
+    body = {"text": text, "model_id": model_id}
     if voice_settings:
         body["voice_settings"] = voice_settings
-    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "xi-api-key": api_key,
-            "Accept": "audio/mpeg"
-        },
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+        url, data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "xi-api-key": api_key, "Accept": "audio/mpeg"},
+        method="POST")
+    raw, _ctype = _http_json(req)
+    return raw
+
+
+def list_gemini_tts_models(api_key):
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+        headers={"x-goog-api-key": api_key}, method="GET")
+    raw, _ = _http_json(req, timeout=20)
+    names = [m.get("name", "").split("/")[-1] for m in json.loads(raw).get("models", [])]
+    return sorted({n for n in names if "tts" in n.lower()})
+
+
+def list_elevenlabs_models(api_key):
+    req = urllib.request.Request("https://api.elevenlabs.io/v1/models",
+                                 headers={"xi-api-key": api_key}, method="GET")
+    raw, _ = _http_json(req, timeout=20)
+    return [m.get("model_id") for m in json.loads(raw) if m.get("can_do_text_to_speech", True) and m.get("model_id")]
 
 
 @app.get("/")
@@ -726,23 +715,20 @@ def get_index():
     <div id="tab-hud" class="tab-content active">
         <div class="card">
             <h3>Status</h3>
-            <div class="stat-row"><span>Runner:</span> <strong id="c-name">Godis</strong></div>
-            <div class="stat-row"><span>HP / Max:</span> <strong id="c-hp">11 / 11</strong></div>
-            <div class="stat-row"><span>Credits:</span> <strong id="c-cr">500 Cr</strong></div>
-            <div class="stat-row"><span>Luck (Glück):</span> <strong id="c-luck" style="color:yellow">3</strong></div>
-            <div class="stat-row"><span>Standort:</span> <strong id="c-loc">Sektor 1</strong></div>
-            <div class="stat-row"><span>Motorisierung:</span> <strong id="c-veh">Zu Fuß (2 Ticks/Reise)</strong></div>
-            <div class="stat-row"><span>Status:</span> <strong id="c-pause" style="color:var(--accent2)">PAUSIERT</strong></div>
+            <div id="stat-rows">Lade Spielstand…</div>
+            <div class="stat-row"><span>Status:</span> <strong id="c-pause" style="color:var(--accent2)">–</strong></div>
             <button onclick="togglePause()">Pause / Unpause</button>
         </div>
 
         <div class="card" id="vn-box">
-            <h3>Visual Novel / Narrative</h3>
-            <div class="vn-container">
-                <div class="vn-avatar" id="vn-icon">🤖</div>
-                <div class="vn-dialog" id="vn-text">Warte auf Game Master Input... Sektor 1 im Schatten der Megastruktur.</div>
+            <h3>Letzte Szene</h3>
+            <div id="vn-text" class="vn-dialog" style="margin-left:0">Warte auf Game Master Input…</div>
+            <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <button onclick="playLatest(true)" style="font-size:0.75rem;">🔊 Letzte Szene vertonen</button>
+                <button onclick="stopAudio()" class="secondary" style="font-size:0.75rem;">⏹ Stop</button>
+                <label style="margin:0;"><input type="checkbox" id="auto-narrate" onchange="saveSettings(true)"> Neue Szenen automatisch vertonen</label>
             </div>
-            <button onclick="playLatest()" style="margin-top:8px; font-size:0.75rem;">🔊 Letzte Szene vertonen</button>
+            <div id="tts-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
         </div>
     </div>
 
@@ -756,19 +742,15 @@ def get_index():
             <div style="margin-bottom:12px;">
                 <label>Gemini TTS Modell:</label><br>
                 <select id="tts-model-gemini" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
-                    <option value="gemini-1.5-flash">Gemini 1.5 Flash TTS (Günstig, Standard)</option>
-                    <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS (High-End)</option>
                 </select>
             </div>
             <div style="margin-bottom:12px;">
                 <label>ElevenLabs Modell:</label><br>
                 <select id="tts-model-eleven" style="width:100%; padding:6px; background:#111; color:#fff; border:1px solid #333;">
-                    <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Standard)</option>
-                    <option value="eleven_v4">ElevenLabs v4 (Neuestes High-End Modell)</option>
-                    <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Schnell & Günstig)</option>
-                    <option value="eleven_monolingual_v1">eleven_monolingual_v1 (Legacy)</option>
                 </select>
             </div>
+            <button onclick="loadModels(true)" class="secondary" style="font-size:0.75rem;">🔄 Verfügbare Modelle per API laden</button>
+            <span id="model-status" style="font-size:0.75rem; opacity:0.8;"></span><br><br>
             <label><input type="checkbox" id="audio-toggle" > Audio-Vertonung aktivieren</label><br><br>
             <label>TTS Engine:</label><br>
             <select id="tts-engine"  style="width:100%">
@@ -809,65 +791,105 @@ function switchTab(name, el) {
     document.getElementById('tab-' + name).classList.add('active');
 }
 
+const GEMINI_FALLBACK = """ + json.dumps(GEMINI_TTS_MODELS) + """;
+const ELEVEN_FALLBACK = """ + json.dumps(ELEVEN_MODELS) + """;
+let settingsCache = {};
+
+function fillSelect(id, models, selected) {
+    let sel = document.getElementById(id);
+    let list = models.slice();
+    if (selected && !list.includes(selected)) list.unshift(selected);
+    sel.innerHTML = list.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
+    if (selected) sel.value = selected;
+}
+
+async function loadModels(fromApi) {
+    let st = document.getElementById('model-status');
+    let g = GEMINI_FALLBACK, e = ELEVEN_FALLBACK;
+    if (fromApi) {
+        st.innerText = 'Lade Modelle…';
+        await saveSettings(true);
+        try {
+            let data = await (await fetch('/api/models')).json();
+            g = data.gemini; e = data.elevenlabs;
+            let errs = Object.entries(data.errors || {}).map(([k, v]) => k + ': ' + v);
+            st.innerText = errs.length ? ('⚠ ' + errs.join(' | ')) : '✅ ' + g.length + ' Gemini-TTS / ' + e.length + ' ElevenLabs-Modelle';
+        } catch (err) { st.innerText = 'Fehler: ' + err; }
+    }
+    fillSelect('tts-model-gemini', g, settingsCache.gemini_model);
+    fillSelect('tts-model-eleven', e, settingsCache.eleven_model);
+}
+
+function statRow(label, value) {
+    return '<div class="stat-row"><span>' + esc(label) + ':</span> <strong>' + esc(value) + '</strong></div>';
+}
+
 async function loadData() {
-    let res = await fetch('/api/state');
-    let data = await res.json();
-    document.getElementById('c-name').innerText = data.name + " (" + data.archetype + ")";
-    document.getElementById('c-hp').innerText = data.hp + " / " + data.max_hp;
-    document.getElementById('c-cr').innerText = data.credits + " Cr";
-    document.getElementById('c-luck').innerText = data.luck;
-    document.getElementById('c-loc').innerText = data.location;
-    document.getElementById('c-veh').innerText = data.vehicles.length > 0 ? data.vehicles.join(', ') : "Zu Fuß";
-    document.getElementById('c-pause').innerText = data.paused ? "PAUSIERT" : "AKTIV";
-    document.getElementById('c-pause').style.color = data.paused ? "var(--accent2)" : "var(--accent)";
+    try {
+        let data = await (await fetch('/api/state')).json();
+        let p = data.player || data;   // Neon Ash saves nest the character under "player"
+        let loc = (data.location && data.location.name) || data.location;
+        let rows = '';
+        if (p.name) rows += statRow('Runner', p.name + (p.archetype ? ' (' + p.archetype + ')' : ''));
+        if (p.hp !== undefined) rows += statRow('HP', p.hp + ' / ' + (p.max_hp ?? p.hp));
+        if (p.credits !== undefined) rows += statRow('Credits', p.credits + ' Cr');
+        let ess = p.essence ?? p.essenz;
+        if (ess !== undefined) rows += statRow('Essenz', ess + (p.max_essence ? ' / ' + p.max_essence : ''));
+        if (p.xp !== undefined) rows += statRow('XP', p.xp);
+        if (p.edge !== undefined) rows += statRow('Edge', p.edge + (p.max_edge !== undefined ? ' / ' + p.max_edge : ''));
+        if (p.armor !== undefined) rows += statRow('Rüstung', p.armor);
+        if (loc) rows += statRow('Standort', loc);
+        let veh = p.vehicles || data.vehicles;
+        rows += statRow('Fahrzeug', (veh && veh.length) ? veh.join(', ') : 'Zu Fuß (2 Ticks/Reise)');
+        if (data.world_time || data.world_tick !== undefined) rows += statRow('Zeit', data.world_time || ('Tick ' + data.world_tick));
+        document.getElementById('stat-rows').innerHTML = rows || 'Kein Spielstand gefunden.';
+        let pauseEl = document.getElementById('c-pause');
+        pauseEl.innerText = data.paused ? 'PAUSIERT' : 'AKTIV';
+        pauseEl.style.color = data.paused ? 'var(--accent2)' : 'var(--accent)';
+    } catch (e) {
+        document.getElementById('stat-rows').innerText = 'Spielstand nicht lesbar: ' + e;
+    }
 
-    
-
-    // Load Settings
-    let sRes = await fetch('/api/settings');
-    let sData = await sRes.json();
-    document.getElementById('audio-toggle').checked = sData.audio_enabled;
-    document.getElementById('tts-engine').value = sData.tts_engine;
-    document.getElementById('tts-model-gemini').value = sData.gemini_model || 'gemini-1.5-flash';
-    document.getElementById('tts-model-eleven').value = sData.eleven_model || 'eleven_multilingual_v2';
+    let sData = await (await fetch('/api/settings')).json();
+    settingsCache = sData;
+    document.getElementById('audio-toggle').checked = !!sData.audio_enabled;
+    document.getElementById('tts-engine').value = sData.tts_engine || 'gemini';
     document.getElementById('elevenlabs-sub').checked = !!sData.elevenlabs_subscription;
     document.getElementById('gemini-key').value = sData.gemini_api_key || "";
     document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
-    document.getElementById('vn-toggle').checked = sData.visual_novel_mode;
-    document.getElementById('vn-box').style.display = sData.visual_novel_mode ? "block" : "none";
+    document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
+    document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
+    document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";
+    loadModels(false);
 }
 
-async function travel(sec) {
-    let res = await fetch('/api/travel', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({location: decodeURIComponent(sec)})
-    });
-    let data = await res.json();
-    alert(data.message);
-    loadData();
-}
+// --- Automatic narration: poll every 3 s, narrate scenes newer than the page load ---
+let lastSceneId = null;   // null = baseline not yet known (don't replay old scenes on load)
+let narrating = false;
 
-// --- Automatische TTS-Erkennung ---
-let lastSceneText = "";
+function renderScene(scene) {
+    let box = document.getElementById('vn-text');
+    let html = esc(scene.text || '').replace(/\\[([^\\]\\n]+)\\]:/g, '<b style="color:var(--accent)">[$1]:</b>').replace(/\\n/g, '<br>');
+    box.innerHTML = html || 'Leere Szene.';
+}
 
 async function checkNewScene() {
     try {
-        let res = await fetch('/api/latest_scene');
-        let data = await res.json();
-        if (data.exists && data.scene && data.scene.text) {
-            if (data.scene.text !== lastSceneText) {
-                lastSceneText = data.scene.text;
-                // Automatisch vertonen
-                playLatest();
-            }
+        let data = await (await fetch('/api/latest_scene')).json();
+        if (!data.exists || !data.scene) return;
+        let id = data.scene.id || data.scene.text;
+        if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return; }
+        if (id === lastSceneId) return;
+        lastSceneId = id;
+        renderScene(data.scene);
+        loadData();
+        if (document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked) {
+            playLatest(false);
         }
-    } catch (e) {
-        // silently ignore
-    }
+    } catch (e) { /* server restarting - ignore */ }
 }
-
 setInterval(checkNewScene, 3000);
+checkNewScene();
 
 async function togglePause() {
     await fetch('/api/toggle_pause', {method: 'POST'});
@@ -882,11 +904,12 @@ async function saveSettings(skipLoad) {
         elevenlabs_api_key: document.getElementById('el-key').value,
         // voices/elevenlabs_voices intentionally omitted: server-side merge keeps stored maps.
         visual_novel_mode: document.getElementById('vn-toggle').checked,
+        auto_narrate: document.getElementById('auto-narrate').checked,
         gemini_model: document.getElementById('tts-model-gemini').value,
         eleven_model: document.getElementById('tts-model-eleven').value,
         elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
-
     };
+    Object.assign(settingsCache, settings);
     await fetch('/api/settings', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -896,25 +919,41 @@ async function saveSettings(skipLoad) {
 }
 
 let currentAudio = null;
-async function playLatest() {
+function stopAudio() {
     if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio = null; }
-    let engine = document.getElementById('tts-engine').value;
-    let res = await fetch('/api/tts_scene', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({engine: engine})
-    });
-    if (res.ok) {
-        let blob = await res.blob();
-        let url = URL.createObjectURL(blob);
+}
+async function playLatest(manual) {
+    if (narrating) return;
+    stopAudio();
+    let st = document.getElementById('tts-status');
+    narrating = true;
+    st.innerText = '⏳ Vertone Szene…';
+    try {
+        let res = await fetch('/api/tts_scene', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({engine: document.getElementById('tts-engine').value})
+        });
+        if (!res.ok) {
+            let err = await res.json().catch(() => ({}));
+            st.innerText = '❌ TTS Fehler: ' + (err.detail || res.status);
+            if (manual) alert('TTS Fehler: ' + (err.detail || res.status));
+            return;
+        }
+        let url = URL.createObjectURL(await res.blob());
         currentAudio = new Audio(url);
-        currentAudio.play();
-    } else {
-        let err = await res.text();
-        alert("TTS Fehler: " + err);
+        currentAudio.onended = () => { st.innerText = '✅ Fertig'; };
+        try {
+            await currentAudio.play();
+            st.innerText = '🔊 Spielt…';
+        } catch (e) {
+            // Browsers block autoplay until the page got one tap.
+            st.innerText = '⚠ Autoplay blockiert – einmal "Letzte Szene vertonen" tippen, danach läuft es automatisch.';
+        }
+    } finally {
+        narrating = false;
     }
 }
-
 
 let allCharacters = {};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
@@ -974,11 +1013,13 @@ loadCharacters();
 
 @app.get("/api/state")
 def api_get_state():
-    return load_json(STATE_PATH)
+    return rpgpaths.load_json(STATE_PATH, {}) or {}
 
 @app.get("/api/settings")
 def api_get_settings():
-    return load_json(SETTINGS_PATH)
+    sett = dict(DEFAULT_SETTINGS)
+    sett.update(rpgpaths.load_json(SETTINGS_PATH, {}) or {})
+    return sett
 
 @app.post("/api/settings")
 def api_save_settings(data: dict):
@@ -1045,59 +1086,99 @@ def api_travel(data: dict):
     return {"success": True, "message": f"Gereist nach {loc} (Kosten: {cost} Ticks)"}
 
 
-@app.post("/api/tts")
-def api_tts(req: TTSRequest):
-    sett = load_json(SETTINGS_PATH)
+def _gemini_model(sett):
+    m = str(sett.get("gemini_model") or "")
+    return m if "tts" in m.lower() else GEMINI_TTS_MODELS[0]
 
-    if not sett.get("audio_enabled", False):
-        raise HTTPException(status_code=400, detail="Audio disabled in settings")
 
-    engine = req.engine or sett.get("tts_engine", "gemini")
-    raw_speaker = req.speaker or "gm"
-    key, tag_gender, tag_style = speaker_key_from_name(raw_speaker)
-    chars = load_characters()
-    catalog = load_voice_catalog()
-    rec = resolve_character(key, raw_speaker.split('|')[0].replace('[', '').replace(']', '').strip(),
-                             req.gender or tag_gender, req.style or tag_style, sett, chars, catalog)
-    gender = rec.get("gender", "unknown")
-    style = req.style or tag_style or rec.get("style", "")
+def _eleven_model(sett):
+    return sett.get("eleven_model") or "eleven_multilingual_v2"
+
+
+def _eleven_settings(rec):
+    return {
+        "stability": float(rec.get("stability", 0.55)),
+        "similarity_boost": float(rec.get("similarity_boost", 0.75)),
+        "style": float(rec.get("style_exaggeration", 0.0)),
+        "speed": float(rec.get("speed", 1.0)),
+        "use_speaker_boost": True,
+    }
+
+
+def _gemini_style(rec, style_hint=""):
+    style = style_hint or rec.get("style", "")
     pitch = float(rec.get("pitch_factor", 1.0) or 1.0)
+    if abs(pitch - 1.0) > 0.005:
+        style = (style + (", slightly lower voice" if pitch < 1.0 else ", slightly higher voice")).strip(", ")
+    return style
+
+
+def synthesize_segments(segments, engine, sett, chars, catalog):
+    """segments: [(key, display, gender_hint, style_hint, text)] -> (bytes, media_type)."""
+    resolved = {}
+    for key, display, gender_hint, style_hint, _t in segments:
+        if key not in resolved:
+            resolved[key] = resolve_character(key, display, gender_hint, style_hint or None, sett, chars, catalog)
 
     if engine == "gemini":
         api_key = sett.get("gemini_api_key", "")
         if not api_key:
-            raise HTTPException(status_code=400, detail="Gemini API Key not set in WebUI Settings")
-        voice_name = assign_voice(key, gender, "gemini", sett, chars, catalog)
-        style_text = style
-        if abs(pitch - 1.0) > 0.005:
-            direction = "lower pitch" if pitch < 1.0 else "higher pitch"
-            style_text = (style_text + f", {direction}").strip(", ")
-        try:
-            audio = call_gemini_tts(req.text, voice_name, api_key, sett.get("gemini_model", "gemini-3.8-flash-tts"), style_text)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Gemini TTS error: {str(e)}")
-        return Response(content=audio, media_type="audio/wav")
+            raise HTTPException(status_code=400, detail="Gemini API Key fehlt (WebUI → Settings)")
+        pcm, rate = [], 24000
+        for key, _d, _g, style_hint, diag in segments:
+            rec = resolved[key]
+            voice = assign_voice(key, rec.get("gender", "unknown"), "gemini", sett, chars, catalog)
+            try:
+                chunk, rate = call_gemini_tts(diag, voice, api_key, _gemini_model(sett), _gemini_style(rec, style_hint))
+            except HTTPException as e:
+                raise HTTPException(status_code=e.status_code, detail=f"Gemini TTS ({key}): {e.detail}")
+            # Small deterministic pitch nudge so two characters sharing one
+            # base voice still sound like different people. Clamped!
+            pf = max(0.94, min(1.06, float(rec.get("pitch_factor", 1.0) or 1.0)))
+            if abs(pf - 1.0) > 0.005:
+                chunk = pitch_shift_pcm16(chunk, pf)
+            pcm.append(chunk + bytes(2 * int(rate * 0.25)))  # 250 ms pause between speakers
+        data = b"".join(pcm)
+        return wav_header(sample_rate=rate, data_size=len(data)) + data, "audio/wav"
 
-    elif engine == "elevenlabs":
+    if engine == "elevenlabs":
         api_key = sett.get("elevenlabs_api_key", "")
         if not api_key:
-            raise HTTPException(status_code=400, detail="ElevenLabs API Key not set in WebUI Settings")
-        voice_id = assign_voice(key, gender, "elevenlabs", sett, chars, catalog)
-        vs = {
-            "stability": float(rec.get("stability", 0.55)),
-            "similarity_boost": float(rec.get("similarity_boost", 0.75)),
-            "style": float(rec.get("style_exaggeration", 0.0)),
-            "speed": float(rec.get("speed", 1.0)),
-            "use_speaker_boost": True,
-        }
-        try:
-            audio = call_elevenlabs_tts(req.text, voice_id, api_key, sett.get("eleven_model", "eleven_multilingual_v2"), vs)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error: {str(e)}")
-        return Response(content=audio, media_type="audio/mpeg")
+            raise HTTPException(status_code=400, detail="ElevenLabs API Key fehlt (WebUI → Settings)")
+        out = []
+        for key, _d, _g, _s, diag in segments:
+            rec = resolved[key]
+            voice = assign_voice(key, rec.get("gender", "unknown"), "elevenlabs", sett, chars, catalog)
+            try:
+                out.append(call_elevenlabs_tts(diag, voice, api_key, _eleven_model(sett), _eleven_settings(rec)))
+            except HTTPException as e:
+                raise HTTPException(status_code=e.status_code, detail=f"ElevenLabs TTS ({key}): {e.detail}")
+        return b"".join(out), "audio/mpeg"
 
-    else:
-        raise HTTPException(status_code=400, detail="Unknown TTS engine")
+    raise HTTPException(status_code=400, detail="TTS-Engine ist aus oder unbekannt")
+
+
+def scene_segments(text):
+    """Tagged scene text -> synthesize_segments() input (uses scene_tags parser)."""
+    segs = []
+    for tag, body in scene_tags.parse_segments(text):
+        key, gender_hint, style_hint = speaker_key_from_name(tag)
+        display = "Narrator" if key == "gm" else tag.split("|")[0].strip()
+        segs.append((key, display, gender_hint, style_hint or "", body))
+    return segs
+
+
+@app.post("/api/tts")
+def api_tts(req: TTSRequest):
+    sett = load_json(SETTINGS_PATH)
+    if not sett.get("audio_enabled", False):
+        raise HTTPException(status_code=400, detail="Audio ist in den Settings deaktiviert")
+    engine = req.engine or sett.get("tts_engine", "gemini")
+    key, tag_gender, tag_style = speaker_key_from_name(req.speaker or "gm")
+    display = (req.speaker or "gm").split("|")[0].strip("[] ")
+    segs = [(key, display, req.gender or tag_gender, req.style or tag_style or "", req.text)]
+    audio, media = synthesize_segments(segs, engine, sett, load_characters(), load_voice_catalog())
+    return Response(content=audio, media_type=media)
 
 
 @app.get("/api/characters")
@@ -1212,110 +1293,51 @@ def api_reset_character_voices(data: dict):
 
 @app.post("/api/tts_scene")
 def api_tts_scene(req: TTSSceneRequest):
-    """Vertont die letzte gespeicherte Szene (latest_scene.json).
-
-    Speaker state machine: every [Tag]: block switches the active speaker.
-    Supported tag forms:
-      [Erzähler]: ...            [Dex]: ...
-      [Name|m|style text]: ...   [Name|w]: ...   [Name|d|leise, gehetzt]: ...
-    Unknown names are auto-registered (gender from the tag if present,
-    otherwise "unknown" -> any-voice pool) and keep their voice forever.
-    NACH jedem NPC-Dialog muss wieder [Erzähler]: kommen, sonst redet der
-    Erzähler mit der Stimme des NPCs weiter (bekannter Bug, s. Template).
-    """
+    """Narrate latest_scene.json. Every [Tag]: block switches the speaker;
+    untagged paragraphs fall back to the narrator (see scene_tags.py)."""
     if not os.path.exists(LATEST_SCENE_PATH):
         raise HTTPException(status_code=404, detail="Keine letzte Szene gefunden")
-
     scene = load_json(LATEST_SCENE_PATH)
-    text = scene.get("text", "")
-    if not text:
+    segs = scene_segments(scene.get("text", ""))
+    if not segs:
         raise HTTPException(status_code=404, detail="Szene leer")
-
-    engine = req.engine
     sett = load_json(SETTINGS_PATH)
-    chars = load_characters()
-    catalog = load_voice_catalog()
+    engine = req.engine or sett.get("tts_engine", "gemini")
+    audio, media = synthesize_segments(segs, engine, sett, load_characters(), load_voice_catalog())
+    return Response(content=audio, media_type=media, headers={"X-Scene-Id": str(scene.get("id", ""))})
 
-    tokens = re.split(r"(\[[^\]]+\]):", text)
-    segments = []  # (key, display_name, gender_hint, style_hint, dialogue)
-    current = ("gm", "Narrator", "female", chars.get("gm", {}).get("style", ""))
-    if tokens and tokens[0].strip():
-        segments.append((current[0], current[1], current[2], current[3], tokens[0].strip()))
 
-    i = 1
-    while i < len(tokens):
-        raw_tag = tokens[i].strip()
-        key, gender_hint, style_hint = speaker_key_from_name(raw_tag)
-        display = raw_tag.strip('[]').split('|')[0].strip()
-        if key == "gm":
-            current = ("gm", "Narrator", "female", chars.get("gm", {}).get("style", ""))
-        else:
-            current = (key, display, gender_hint, style_hint or "")
-        dialogue = tokens[i + 1].strip() if i + 1 < len(tokens) else ""
-        if dialogue:
-            segments.append((current[0], current[1], current[2], current[3], dialogue))
-        i += 2
+@app.post("/api/scene")
+def api_post_scene(data: dict):
+    """Store a new scene for narration (alternative to hud.py --narration)."""
+    text = scene_tags.normalize_scene(str(data.get("text", "")))
+    if not text:
+        raise HTTPException(status_code=400, detail="text fehlt")
+    import time as _t
+    scene = {"id": str(int(_t.time() * 1000)), "created": _t.strftime("%Y-%m-%dT%H:%M:%S"),
+             "speakers": scene_tags.speakers(text), "text": text}
+    save_json(LATEST_SCENE_PATH, scene)
+    return {"success": True, "scene": scene}
 
-    # Register/resolve every speaker up front (persisted in characters.json).
-    resolved = {}
-    for key, display, gender_hint, style_hint, _diag in segments:
-        if key not in resolved:
-            resolved[key] = resolve_character(key, display, gender_hint, style_hint or None, sett, chars, catalog)
 
-    if engine == "gemini":
-        api_key = sett.get("gemini_api_key", "")
-        if not api_key:
-            raise HTTPException(status_code=400, detail="Gemini API Key not set")
-        pcm_chunks = []
-        for key, _display, _gh, style_hint, diag in segments:
-            rec = resolved[key]
-            gender = rec.get("gender", "unknown")
-            v_name = assign_voice(key, gender, "gemini", sett, chars, catalog)
-            style_text = style_hint or rec.get("style", "")
-            pitch = float(rec.get("pitch_factor", 1.0) or 1.0)
-            if abs(pitch - 1.0) > 0.005:
-                direction = "lower pitch" if pitch < 1.0 else "higher pitch"
-                style_text = (style_text + f", {direction}").strip(", ")
-            try:
-                chunk = call_gemini_tts(diag, v_name, api_key, sett.get("gemini_model", "gemini-3.8-flash-tts"), style_text)
-            except Exception as e:
-                raise HTTPException(status_code=502, detail=f"Gemini TTS error for {key}: {str(e)}")
-            raw_pcm = strip_wav_header(chunk)
-            # Small deterministic pitch nudge so two characters sharing one
-            # base voice still sound like different people. Clamped!
-            pf = max(0.9, min(1.1, pitch))
-            if abs(pf - 1.0) > 0.005:
-                raw_pcm = pitch_shift_pcm16(raw_pcm, pf)
-            pcm_chunks.append(raw_pcm)
-        combined_pcm = b"".join(pcm_chunks)
-        header = wav_header(data_size=len(combined_pcm))
-        return Response(content=header + combined_pcm, media_type="audio/wav")
+@app.get("/api/models")
+def api_models():
+    """TTS models the provider really offers for the stored key (fallback: static list)."""
+    sett = load_json(SETTINGS_PATH)
+    out = {"gemini": GEMINI_TTS_MODELS, "elevenlabs": ELEVEN_MODELS, "errors": {}}
+    if sett.get("gemini_api_key"):
+        try:
+            out["gemini"] = list_gemini_tts_models(sett["gemini_api_key"]) or GEMINI_TTS_MODELS
+        except HTTPException as e:
+            out["errors"]["gemini"] = e.detail
+    if sett.get("elevenlabs_api_key"):
+        try:
+            out["elevenlabs"] = list_elevenlabs_models(sett["elevenlabs_api_key"]) or ELEVEN_MODELS
+        except HTTPException as e:
+            out["errors"]["elevenlabs"] = e.detail
+    return out
 
-    elif engine == "elevenlabs":
-        api_key = sett.get("elevenlabs_api_key", "")
-        if not api_key:
-            raise HTTPException(status_code=400, detail="ElevenLabs API Key not set")
-        audio_chunks = []
-        model_id = sett.get("eleven_model", "eleven_multilingual_v2")
-        for key, _display, _gh, _sh, diag in segments:
-            rec = resolved[key]
-            gender = rec.get("gender", "unknown")
-            v_id = assign_voice(key, gender, "elevenlabs", sett, chars, catalog)
-            vs = {
-                "stability": float(rec.get("stability", 0.55)),
-                "similarity_boost": float(rec.get("similarity_boost", 0.75)),
-                "style": float(rec.get("style_exaggeration", 0.0)),
-                "speed": float(rec.get("speed", 1.0)),
-                "use_speaker_boost": True,
-            }
-            try:
-                chunk = call_elevenlabs_tts(diag, v_id, api_key, model_id, vs)
-            except Exception as e:
-                raise HTTPException(status_code=502, detail=f"ElevenLabs TTS error for {key}: {str(e)}")
-            audio_chunks.append(chunk)
-        combined = b"".join(audio_chunks)
-        return Response(content=combined, media_type="audio/mpeg")
 
-    else:
-        raise HTTPException(status_code=400, detail="Unknown TTS engine")
-
+@app.get("/api/health")
+def api_health():
+    return {"ok": True, "save_dir": rpgpaths.SAVE_DIR, "state": os.path.exists(STATE_PATH)}
