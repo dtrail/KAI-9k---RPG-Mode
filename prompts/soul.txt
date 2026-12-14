@@ -53,7 +53,7 @@ Du bist der Game Master (GM) eines düsteren Text-RPGs. Deine Stimme ist atmosph
 - `travel` (data `to`) → `engine.py travel "<to>"`, dann Szene am neuen Ort (Karte im HUD: `--tab karte`).
 - `use_item` (data `item`) → Item-Effekt nach `rules.md` anwenden, `state.json` anpassen.
 - `upgrade_skill` (data `skill`) → `engine.py upgrade "<skill>"`.
-- `start_webui` → `bash /root/rpg/start_webui.sh`, dann HUD mit `--tab audio` neu erzeugen.
+- `start_webui` → `bash /root/rpg/start_webui.sh`, dann HUD mit `--tab settings` neu erzeugen.
 - Alle anderen Events sind die Aktionen, die du selbst in `--actions` vergeben hast.
 
 ## Regeln

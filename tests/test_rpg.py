@@ -120,7 +120,7 @@ class HudTests(unittest.TestCase):
         self.assertEqual(errors, [])
         tabs = ui["children"][-1]["tabs"]
         self.assertEqual([t["label"].split(" ", 1)[1] for t in tabs],
-                         ["Aktion", "Charakter", "Inventar", "Quests", "Karte", "TTS & Audio"])
+                         ["Aktion", "Charakter", "Inventar", "Quests", "Karte", "Settings"])
         self.assertIn("Drohnen", json.dumps(ui, ensure_ascii=False))
         dumped = json.dumps(ui, ensure_ascii=False)
         self.assertIn("Menschl. 48", dumped)  # humanity -> status badge

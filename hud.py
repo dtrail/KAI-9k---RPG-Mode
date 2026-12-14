@@ -37,7 +37,8 @@ import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-TAB_KEYS = ["aktion", "charakter", "inventar", "quests", "karte", "audio"]
+TAB_KEYS = ["aktion", "charakter", "inventar", "quests", "karte", "settings"]
+TAB_ALIASES = {"audio": "settings", "tts": "settings", "einstellungen": "settings"}
 SLOT_LABELS = {
     "head": "Kopf", "body": "Körper/Torso", "torso": "Körper/Torso", "hands": "Hände/Waffe",
     "hands_weapon": "Hände/Waffe", "weapon": "Waffe", "deck": "Cyberdeck-Slot", "cyberdeck": "Cyberdeck-Slot",
@@ -582,21 +583,29 @@ def tab_map(v):
     return ch
 
 
+def _tab_index(tab):
+    key = TAB_ALIASES.get((tab or "").lower(), (tab or "").lower())
+    return TAB_KEYS.index(key) if key in TAB_KEYS else 0
+
+
 def tab_audio():
+    """⚙️ Settings: WebUI status + open/start buttons. All settings live in the WebUI."""
     sett = rpgpaths.load_json(rpgpaths.SETTINGS_PATH, {}) or {}
     running = webui_running()
     return [
         alert(f"WebUI läuft auf {rpgpaths.WEBUI_URL}" if running else
               "WebUI ist nicht gestartet. Starte sie mit dem Button oder: bash /root/rpg/start_webui.sh",
-              "TTS-Server " + ("online" if running else "offline"), "success" if running else "warning"),
-        text(f"Vertonung: {'an' if sett.get('audio_enabled') else 'aus'} • Engine: {sett.get('tts_engine', 'gemini')}", "caption"),
+              "WebUI " + ("online" if running else "offline"), "success" if running else "warning"),
+        text(f"🔊 Vertonung: {'an' if sett.get('audio_enabled') else 'aus'} • Engine: {sett.get('tts_engine', 'gemini')}", "caption"),
+        text(f"🖼️ Bilder: {'an' if sett.get('images_enabled') else 'aus'}"
+             + (f" • Engine: {sett.get('image_engine', 'pollinations')}" if sett.get('images_enabled') else ""), "caption"),
         {"type": "row", "children": [
             {"type": "button", "label": "WebUI öffnen", "variant": "filled",
              "action": {"type": "open_url", "url": rpgpaths.WEBUI_URL}},
             button("WebUI starten", "start_webui", "outlined", enabled=not running),
         ]},
-        text("Die WebUI prüft alle 3 Sekunden auf eine neue Szene und vertont sie automatisch "
-             "(Stimmen, Modelle und API-Keys stellst du dort ein).", "caption"),
+        text("In der WebUI stellst du Stimmen, Modelle, Bilder und API-Keys ein. Sie prüft alle 3 Sekunden "
+             "auf eine neue Szene und vertont sie automatisch.", "caption"),
     ]
 
 
@@ -624,14 +633,14 @@ def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, int
         ("🎒 Inventar", tab_inventory(v)),
         ("📜 Quests", tab_quests(v)),
         ("🗺️ Karte", tab_map(v)),
-        ("🔊 TTS & Audio", tab_audio()),
+        ("⚙️ Settings", tab_audio()),
     ]
     root = [status_card(v)]
     for ev in v["pending_events"]:
         root.append(alert(fmt(ev), "Hintergrund-Ereignis", "warning"))
     root.extend(alerts)
     tabs_node = {"type": "tabs", "tabs": [{"label": l, "children": c} for l, c in tabs],
-                 "selectedIndex": TAB_KEYS.index(tab.lower()) if tab and tab.lower() in TAB_KEYS else 0}
+                 "selectedIndex": _tab_index(tab)}
     root.append(tabs_node)
     return {"type": "column", "children": root}
 
