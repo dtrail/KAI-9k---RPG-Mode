@@ -1129,8 +1129,9 @@ class NormalChatVnTests(unittest.TestCase):
         out, err = self.run_hud("--scene", "x", "--narration", '[Narrator]: Rain.\n[Mira|f|calm]: "Late."')
         ui = json.loads(out.split("\n")[1])
         action = ui["children"][-1]["tabs"][0]["children"]
-        self.assertEqual(action[0], {"type": "text", "value": "Rain.", "style": "body"})
-        self.assertEqual(action[1]["children"][1]["source"], "Mira")
+        self.assertEqual(action[0], {"type": "text", "value": "Narrator: Rain.", "style": "body"})
+        self.assertEqual(action[1]["children"][1], {"type": "quote", "text": '"Late."', "source": "Mira"})
+        self.assertNotIn("|f|", out)  # voice control parts never visible
         self.assertEqual(err, "")
 
     def test_missing_and_stale_scene_warn_the_gm(self):

@@ -349,7 +349,8 @@ def vn_blocks(narration, v, urls):
         parts = tag.split("|")
         name = parts[0].strip()
         if name.lower() in NARRATOR_TAGS:
-            out.append(text(body, "body"))
+            # who speaks stays visible (the WebUI voices this part as the narrator); control parts never are
+            out.append(text(t("narrator") + ": " + body, "body"))
             continue
         key = subject_key(name)
         if key not in sides:

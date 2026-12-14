@@ -100,6 +100,7 @@
   "language_line": "🌐 Spielsprache: {name}",
   "change_language": "Spielsprache wechseln:",
 
+  "narrator": "Erzähler",
   "bg_event": "Hintergrund-Ereignis",
   "save_guard": "Spielstand-Wächter",
   "save_check_failed": "Spielstand-Prüfung fehlgeschlagen: {err}",
