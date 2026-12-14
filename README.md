@@ -1,5 +1,8 @@
 # Kai 9000 Text-RPG Engine ("Neon Ash" & World Generator)
 
+## ATTENTION! Currently partially BROKEN! Had trouble with a malfunctioning model... Should be fixed by tomorrow! SORRY! 
+
+
 > *Warning: Installing this turns your entire Kai app into a fully interactive, turn-based dark cyberpunk text-RPG!* 🎲✨
 
 ---
