@@ -55,6 +55,28 @@ The GM creates the save, starts the WebUI and shows the language picker, then th
 
 ---
 
+## 🆓 Recommended setup: every feature, high quality, free
+
+1. **Start the game** in Kai's normal chat (see Installation). The GM starts the WebUI for you.
+2. **Open the WebUI**: ⚙️ Settings tab in the HUD → *Open WebUI* (or `http://127.0.0.1:8000` in the browser).
+3. **Pictures:** tick *"Enable pictures"* and keep the preset engine (**Pollinations**: free, no key).
+   Portraits, places and the map then show up in the chat.
+4. **Voices:** tick *"Enable voice narration"*, engine **Gemini TTS**, keep the preset cheap model.
+   - **Use a Gemini API key from a second Google account** for the voices
+     ([Google AI Studio](https://aistudio.google.com/apikey)). If your GM also runs on Gemini, both would otherwise share
+     one free quota and the voices eat the GM's requests. Two accounts = two free quotas.
+5. **Fallbacks for when the voice quota is used up** (switch the engine in the WebUI):
+   1. **ElevenLabs** free tier (10k credits per month, best quality): add the key, *"Load ElevenLabs voices via API"*.
+   2. **Offline voices** on the phone: no key, no limit, no internet (`sh /root/rpg/install_local_tts.sh`).
+      Or **Edge voices** (free, no key, but an unofficial endpoint).
+6. **Save settings**, then tap *"Voice the last scene"* once (browsers block autoplay until the first tap).
+   From then on every new scene is voiced automatically. Keep the WebUI open and exclude the browser from battery optimisation.
+
+Why Gemini first: its free tier resets **every day**, while ElevenLabs' 10k credits (about 10k characters) are a **monthly**
+budget, which a few evenings of play use up. Exact free limits change often; check them in AI Studio and on elevenlabs.io.
+
+---
+
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
