@@ -662,8 +662,9 @@ def create_character(raw):
         vis.setdefault("characters", {})[key] = {"name": name, "look": look}
         vis.setdefault("locations", {})
         rpgpaths.save_json(vpath, vis)
-    if os.path.exists(DRAFT_PATH):
-        os.remove(DRAFT_PATH)
+    for done in (DRAFT_PATH, os.path.join(rpgpaths.SAVE_DIR, ".mode_tip_shown")):  # new game: show the tip again
+        if os.path.exists(done):
+            os.remove(done)
     print(f"CREATED: {name} \"{p['handle']}\" – {role}, {p['gender']}. "
           f"HP {max_hp}, humanity {p['humanity']}, luck {stats['LUCK']}, {credits} Cr, "
           f"{len(p['skills'])} skills, gear: {', '.join(x['name'] for x in inventory) or '–'}"

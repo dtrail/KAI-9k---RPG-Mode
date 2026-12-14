@@ -57,6 +57,21 @@ The GM first shows a language picker (English, Deutsch, or type any other langua
 > so a slider can't stop you from going over the 60 stat points. Instead, **when you submit, the stats are scaled
 > to exactly 60 automatically** and your priorities are kept (all maxed → all 6). No extra step, and the GM just tells you what changed.
 
+### 💬 Interactive mode or normal chat?
+
+Both work; the GM adds `--interactive` when Kai runs in interactive mode.
+
+| | Interactive mode | Normal chat |
+|---|---|---|
+| Looks | Visual-novel view: portraits left/right, dialogue cards with names, place picture on top | Scene text, HUD below |
+| Pictures | shown at their best | shown, but smaller in the HUD |
+| History | only the current screen | every turn stays to read back |
+| Model needs to | answer with exactly one valid kai-ui block | write text + copy the HUD block |
+| Best for | playing, especially with pictures | weaker models, reading back, finding problems |
+
+**Recommendation:** play in interactive mode with a reliable model (Gemini 3.5 Flash Lite worked best in tests). Switch to the normal chat
+when the view breaks or you want to read earlier turns. The game shows this tip once after character creation and in the ⚙️ Settings tab.
+
 ### 🌐 Languages
 
 - **Built in:** English and German: HUD, character form, WebUI, map, rulebook, world (place names, gear) and skills.

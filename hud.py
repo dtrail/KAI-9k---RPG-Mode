@@ -204,6 +204,19 @@ def webui_running():
 
 
 VISUALS_PATH = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
+MODE_TIP_MARK = os.path.join(rpgpaths.SAVE_DIR, ".mode_tip_shown")
+
+
+def mode_tip(st, interactive):
+    """One-time hint about Kai's interactive mode on the first HUD of a game (not in interactive mode)."""
+    if os.path.exists(MODE_TIP_MARK) or not st.get("character_created"):
+        return None
+    try:
+        with open(MODE_TIP_MARK, "w") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M"))
+    except OSError:
+        return None
+    return None if interactive else alert(t("mode_tip"), t("mode_tip_title"), "info")
 GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "woman", "female": "woman",
                 "frau": "woman", "d": "androgynous person", "n": "androgynous person"}
 
@@ -617,6 +630,7 @@ def tab_audio():
             button(t("start_webui"), "start_webui", "outlined", enabled=not running),
         ]},
         text(t("webui_hint"), "caption"),
+        text(t("mode_tip_short"), "caption"),
         {"type": "divider"},
         text(t("language_line", name=i18n.name(lang)), "body"),
         text(t("change_language"), "caption"),
@@ -733,6 +747,13 @@ def main(argv=None):
         image_err = t("img_skipped", detail=f"{type(e).__name__}: {e}")
     if image_err and (a.image.strip() or a.interactive):
         alerts.append(alert(image_err, t("pictures"), "info"))
+    if not a.check:
+        try:
+            tip = mode_tip(st, a.interactive)
+            if tip:
+                alerts.append(tip)
+        except Exception:  # a hint must never break the HUD
+            pass
     if guard_findings:
         alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
     try:

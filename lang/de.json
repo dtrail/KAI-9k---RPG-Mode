@@ -100,6 +100,9 @@
   "language_line": "🌐 Spielsprache: {name}",
   "change_language": "Spielsprache wechseln:",
 
+  "mode_tip_title": "Tipp: Interaktiver Modus von Kai",
+  "mode_tip": "Bilder und die Visual-Novel-Ansicht (Porträts, Dialogkarten) wirken am besten im interaktiven Modus von Kai. Der normale Chat behält jeden Zug zum Nachlesen und ist besser für die Fehlersuche.",
+  "mode_tip_short": "💡 Tipp: Im interaktiven Modus von Kai spielen für Bilder und die Visual-Novel-Ansicht; im normalen Chat liest du frühere Züge nach oder suchst Fehler.",
   "bg_event": "Hintergrund-Ereignis",
   "save_guard": "Spielstand-Wächter",
   "save_check_failed": "Spielstand-Prüfung fehlgeschlagen: {err}",

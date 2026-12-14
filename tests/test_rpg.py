@@ -1109,3 +1109,30 @@ class LanguageTests(unittest.TestCase):
                 self.assertIsNotNone(self.engine.resolve_skill(k)[0], (lang, k))
         self.assertEqual([n["id"] for n in red_state("en")["map"]["nodes"]],
                          [n["id"] for n in red_state("de")["map"]["nodes"]])
+
+
+class ModeTipTests(unittest.TestCase):
+    def setUp(self):
+        for f in (hud.MODE_TIP_MARK, rpgpaths.LATEST_SCENE_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def hud_json(self, *args):
+        with mock.patch("sys.stdout", io.StringIO()) as o:
+            hud.main(["--scene", "x", *args])
+        return o.getvalue()
+
+    def test_tip_once_after_creation_and_in_settings(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("en") | {"character_created": False})
+        self.assertNotIn("interactive mode", self.hud_json().split("Settings")[0])  # no character yet
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("en") | {"character_created": True})
+        self.hud_json("--check")  # a check never uses up the hint
+        first = self.hud_json()
+        self.assertIn("Tip: Kai's interactive mode", first)
+        self.assertNotIn("Tip: Kai's interactive mode", self.hud_json())
+        self.assertIn("💡 Tip", self.hud_json())  # always in the settings tab
+
+    def test_no_tip_when_already_interactive(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("de") | {"character_created": True})
+        self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json("--interactive"))
+        self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json())
