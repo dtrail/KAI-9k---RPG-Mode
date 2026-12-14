@@ -46,7 +46,7 @@ TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "invent
                "audio": "settings", "tts": "settings", "einstellungen": "settings"}
 SLOT_KEYS = {"head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
              "hands_weapon": "slot_hands", "weapon": "slot_weapon", "deck": "slot_deck", "cyberdeck": "slot_deck"}
-NARRATOR_TAGS = ("narrator", "erzähler", "erzaehler", "gm", "spielleiter", "narrador", "narrateur", "narratore")
+NARRATOR_TAGS = scene_tags.NARRATOR_ALIASES
 t = i18n.t
 
 

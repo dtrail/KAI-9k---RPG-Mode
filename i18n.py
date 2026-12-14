@@ -118,10 +118,21 @@ def has_pack(code):
     return bool(_load(code))
 
 
+_state_lang = {}
+
+
 def current(state=None):
     """Game language of the save. None = not chosen yet (new game). Old saves -> German."""
-    if state is None:
-        state = rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {}
+    if state is None:  # read the save file once per change, not once per text
+        try:
+            st = os.stat(rpgpaths.STATE_PATH)
+            key = (rpgpaths.STATE_PATH, st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+        if key not in _state_lang:
+            _state_lang.clear()
+            _state_lang[key] = current(rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {})
+        return _state_lang[key]
     if not isinstance(state, dict) or not state:
         return None
     if state.get("language"):

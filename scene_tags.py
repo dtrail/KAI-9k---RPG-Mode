@@ -14,7 +14,8 @@ normalize_scene() repairs what models get wrong most often:
 import re
 
 TAG_RE = re.compile(r"^\s*\[([^\]\n]{1,80})\]\s*:\s*", re.MULTILINE)
-NARRATOR_ALIASES = {"narrator", "erzähler", "erzaehler", "gm", "spielleiter"}
+NARRATOR_ALIASES = {"narrator", "erzähler", "erzaehler", "erzählerin", "gm", "spielleiter",
+                    "narrador", "narradora", "narrateur", "narratrice", "narratore", "narratrice"}
 INLINE_TAG_RE = re.compile(r"(?<=\S)[ \t]+(?=\[[^\]\n]{1,80}\][ \t]*:)")
 FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 QUOTES = ('"', "„", "“", "»", "«", "‚", "'")

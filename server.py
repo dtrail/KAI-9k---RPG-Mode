@@ -289,10 +289,10 @@ ELEVENLABS_FALLBACK_VOICES = [
 # godis = player character, male (state.json: "gender": "männlich").
 # shiro = male per story log ("fängt ihn ab", "für nervös").
 SEED_CHARACTERS = {
-    "gm":    {"name": "Narrator", "gender": "female", "style": "ruhig, atmosphärisch, klar"},
-    "dex":   {"name": "Dex", "gender": "male", "style": "trocken, misstrauisch, kurz angebunden"},
-    "shiro": {"name": "Shiro", "gender": "male", "style": "nervös, schnell, unsicher"},
-    "godis": {"name": "Godis", "gender": "male", "style": "direkt, knapp, selbstsicher"},
+    "gm":    {"name": "Narrator", "gender": "female", "style": "calm, atmospheric, clear"},
+    "dex":   {"name": "Dex", "gender": "male", "style": "dry, suspicious, curt"},
+    "shiro": {"name": "Shiro", "gender": "male", "style": "nervous, fast, unsure"},
+    "godis": {"name": "Godis", "gender": "male", "style": "direct, terse, confident"},
 }
 
 
