@@ -109,17 +109,17 @@ interface — the Web-UI is only needed for audio/settings.
 Every GM scene stored for narration uses explicit speaker tags:
 
 ```
-[Erzähler]: Godis lays 400 credits on the scratched counter of Glitch & Co.
+[Narrator]: Godis lays 400 credits on the scratched counter of Glitch & Co.
 [Dex]: "Good choice, runner. The Mk.III has serious punch in the subnet."
-[Erzähler]: He slides the new cyberdeck across the counter.
+[Narrator]: He slides the new cyberdeck across the counter.
 ```
 
 Rules that matter:
 
-1. **After every NPC line, set `[Erzähler]:` again.** Without it the parser keeps
+1. **After every NPC line, set `[Narrator]:` again.** Without it the parser keeps
    narrating in the NPC's voice — the narrator "stays Dex".
-2. **Untagged text before the first tag** is narrated as `[Erzähler]`.
-3. Recognised tags: `[Erzähler]` / `[GM]`, `[Godis]` / `[Runner]`, plus any NPC name
+2. **Untagged text before the first tag** is narrated as `[Narrator]`.
+3. Recognised tags: `[Narrator]` / `[GM]`, `[Player_Name]` / `[Runner]`, plus any NPC name
    (e.g. `[Dex]`, `[Shiro]`) that has a voice mapping. Unknown tags fall back to the
    narrator voice — so introduce new NPCs with a mapping entry (see below).
 4. The Web-UI narrates the **latest** scene (`/root/rpg_save/latest_scene.json`), not an
