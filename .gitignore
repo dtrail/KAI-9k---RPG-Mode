@@ -19,3 +19,7 @@ voice_catalog.json
 
 # Atomic-write temp files
 *.tmp
+
+# ...but the shipped world templates are part of the repo
+!templates/**/state.json
+!templates/**/log.md

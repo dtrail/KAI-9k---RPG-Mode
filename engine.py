@@ -1,19 +1,28 @@
-"""Rules helper for the GM. All commands read/write the save dir (rpgpaths.SAVE_DIR).
+"""Rules engine for the GM. All commands read/write the save dir (rpgpaths.SAVE_DIR).
 
-    python3 /root/rpg/engine.py init                 # create save dir from templates (never overwrites)
-    python3 /root/rpg/engine.py roll <mod> [DV]      # 2d6 + mod, optional difficulty value
-    python3 /root/rpg/engine.py upgrade <skill>      # +1 skill (3/4/6 XP, see rules.md)
-    python3 /root/rpg/engine.py pause|unpause|toggle # pause state (HUD event toggle_pause)
-    python3 /root/rpg/engine.py travel "<sector>"    # move + tick cost (HUD event travel)
+    python3 /root/rpg/engine.py init [neon_ash|empty_world]  # create save from a template (never overwrites)
+    python3 /root/rpg/engine.py check "<Skill>" [DV] [Mod]   # attribute + skill + 1d10 (crit/fumble)
+    python3 /root/rpg/engine.py roll <Mod> [DV]              # free roll
+    python3 /root/rpg/engine.py damage <dice> [head|body] [--ap] # damage vs player: armor SP, ablation, wounds
+    python3 /root/rpg/engine.py deathsave                    # death save (1d10 >= BODY = dead)
+    python3 /root/rpg/engine.py heal <HP> | luck <points> | humanity <loss> | ip <gain>
+    python3 /root/rpg/engine.py upgrade "<Skill>"            # spend IP (rules.md §10)
+    python3 /root/rpg/engine.py pause|unpause|toggle         # HUD event toggle_pause
+    python3 /root/rpg/engine.py discover "<Ort>"             # reveal a map node (fog of war)
+    python3 /root/rpg/engine.py travel "<Ort>"               # move along a map edge, ticks pass
+
+Saves with "ruleset": "neon_ash_red" use 1d10 (Cyberpunk-RED-style); older saves keep 2d6.
 """
 import os
 import random
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rpgpaths  # noqa: E402
 
 STATE_PATH = rpgpaths.STATE_PATH
+SKILLS_PATH = os.path.join(rpgpaths.RPG_ROOT, "data", "skills.json")
 
 
 def load_state():
@@ -24,9 +33,58 @@ def save_state(state):
     rpgpaths.save_json(STATE_PATH, state)
 
 
-def roll_dice(modifier=0, dv=None):
-    d1 = random.randint(1, 6)
-    d2 = random.randint(1, 6)
+def _player(state):
+    """Neon Ash saves keep character values under "player"; flat saves at top level."""
+    return state["player"] if isinstance(state.get("player"), dict) else state
+
+
+def _is_red(state):
+    return bool(state) and str(state.get("ruleset", "")).startswith("neon_ash_red")
+
+
+def _int(v, default=0):
+    try:
+        return int(float(str(v).replace("+", "")))
+    except (TypeError, ValueError):
+        return default
+
+
+def _need_state():
+    state = load_state()
+    if not state:
+        print(f"Kein Spielstand in {STATE_PATH}. Erst: python3 {rpgpaths.RPG_ROOT}/engine.py init")
+        sys.exit(1)
+    return state
+
+
+# --------------------------------------------------------------------------
+# Dice
+# --------------------------------------------------------------------------
+def d10_check(base, dv=None, label=""):
+    """1d10 + base; a 10 adds another d10, a 1 subtracts another d10 (rules.md §2)."""
+    die = random.randint(1, 10)
+    extra, note = 0, ""
+    if die == 10:
+        extra = random.randint(1, 10)
+        note = f" KRIT! +{extra}"
+    elif die == 1:
+        extra = -random.randint(1, 10)
+        note = f" PATZER! {extra}"
+    total = base + die + extra
+    if dv is None:
+        verdict = ""
+    elif total > dv:
+        verdict = f" -> ERFOLG (DV {dv}, +{total - dv})"
+    elif total == dv:
+        verdict = f" -> FEHLSCHLAG (DV {dv}, Gleichstand gewinnt der Verteidiger)"
+    else:
+        verdict = f" -> FEHLSCHLAG (DV {dv}, {total - dv})"
+    print(f"{label}1W10: [{die}]{note} + {base} = {total}{verdict}")
+    return total
+
+
+def roll_2d6(modifier=0, dv=None):
+    d1, d2 = random.randint(1, 6), random.randint(1, 6)
     total = d1 + d2 + modifier
     if d1 + d2 == 12:
         result = "KRITISCHER ERFOLG (natürliche 12)"
@@ -41,83 +99,320 @@ def roll_dice(modifier=0, dv=None):
     else:
         result = "FEHLSCHLAG (6-)"
     print(f"2d6: [{d1}, {d2}] + ({modifier}) = {total} -> {result}")
-    return total, result
+    return total
 
 
-def _player(state):
-    """Neon Ash saves keep character values under "player"; flat saves at top level."""
-    return state["player"] if isinstance(state.get("player"), dict) else state
+def roll_dice(modifier=0, dv=None):
+    state = load_state()
+    if _is_red(state):
+        return d10_check(modifier, dv)
+    return roll_2d6(modifier, dv)
 
 
-SKILL_COSTS = {0: 3, 1: 4, 2: 6}  # rules.md: new skill 3 XP, +1->+2 4 XP, +2->+3 6 XP
+def parse_dice(spec):
+    """'3d6+2', '3W6', '2' -> (count, sides, bonus)."""
+    m = re.fullmatch(r"\s*(\d+)\s*[dDwW]\s*(\d+)\s*([+-]\s*\d+)?\s*", spec)
+    if m:
+        return int(m.group(1)), int(m.group(2)), _int((m.group(3) or "0").replace(" ", ""))
+    return 0, 6, _int(spec)
+
+
+# --------------------------------------------------------------------------
+# Rules
+# --------------------------------------------------------------------------
+def load_skills():
+    data = rpgpaths.load_json(SKILLS_PATH, {}) or {}
+    return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+def wound_penalty(p):
+    hp, mx = _int(p.get("hp")), _int(p.get("max_hp"), 1)
+    if hp <= 0:
+        return -4, "Sterbend"
+    if hp <= mx / 2:
+        return -2, "Schwer verwundet"
+    return 0, ""
+
+
+def skill_check(skill, dv=None, mod=0):
+    state = _need_state()
+    p = _player(state)
+    if not _is_red(state):
+        return roll_dice(_int(p.get("skills", {}).get(skill, 0)) + mod, dv)
+    table = load_skills()
+    key = next((k for k in table if k.lower() == skill.lower()), None)
+    stat = (table.get(key) or {}).get("stat")
+    stats = p.get("stats", {})
+    if not stat:  # an attribute itself ("check REF") or an unknown skill
+        if skill.upper() in stats:
+            stat, key = skill.upper(), None
+        else:
+            print(f"Unbekannter Skill '{skill}'. Bekannte Skills: {', '.join(table)}")
+            return None
+    stat_val = _int(stats.get(stat))
+    skill_val = _int(p.get("skills", {}).get(key, 0)) if key else 0
+    wp, wlabel = wound_penalty(p)
+    parts = [f"{stat} {stat_val}"] + ([f"{key} {skill_val}"] if key else []) + \
+            ([f"Mod {mod:+d}"] if mod else []) + ([f"{wlabel} {wp}"] if wp else [])
+    if key and skill_val == 0:
+        parts.append("(ungeübt)")
+    return d10_check(stat_val + skill_val + mod + wp, dv, label=" + ".join(parts) + " | ")
+
+
+def damage(dice, location="body", armor_piercing=False):
+    state = _need_state()
+    p = _player(state)
+    n, sides, bonus = parse_dice(dice)
+    rolls = [random.randint(1, sides) for _ in range(n)]
+    raw = sum(rolls) + bonus
+    crit = sum(1 for r in rolls if r == 6) >= 2 if sides == 6 else False
+    if crit:
+        raw += 5
+    armor = (p.get("armor") or {}).get(location) or {}
+    sp = _int(armor.get("sp")) if isinstance(armor, dict) else 0
+    if armor_piercing:
+        sp = sp // 2
+    through = max(0, raw - sp)
+    if location == "head":
+        through *= 2
+    msg = [f"Schaden {dice}: {rolls}{f' {bonus:+d}' if bonus else ''}{' +5 (kritische Verletzung!)' if crit else ''} = {raw}",
+           f"Rüstung {location} SP {sp}" + (" (halbiert, panzerbrechend)" if armor_piercing else "")]
+    if through > 0 and isinstance(armor, dict) and armor.get("sp"):
+        armor["sp"] = max(0, _int(armor["sp"]) - 1)
+        msg.append(f"Rüstung abgenutzt -> SP {armor['sp']}")
+    before = _int(p.get("hp"))
+    p["hp"] = max(0, before - through)
+    msg.append(f"HP {before} -> {p['hp']} (-{through}{', Kopftreffer x2' if location == 'head' and through else ''})")
+    conds = p.setdefault("conditions", [])
+    _, wlabel = wound_penalty(p)
+    for label in ("Schwer verwundet", "Sterbend"):
+        if label in conds and label != wlabel:
+            conds.remove(label)
+    if wlabel and wlabel not in conds:
+        conds.append(wlabel)
+    if crit:
+        msg.append("KRITISCHE VERLETZUNG: GM beschreibt sie und trägt sie unter conditions ein.")
+    if p["hp"] == 0:
+        msg.append("STERBEND: ab jetzt jede Runde 'engine.py deathsave'.")
+    save_state(state)
+    print(" | ".join(msg))
+
+
+def death_save():
+    state = _need_state()
+    p = _player(state)
+    body = _int(p.get("stats", {}).get("BODY"), 5)
+    penalty = _int(p.get("death_saves"))
+    die = random.randint(1, 10)
+    total = die + penalty
+    p["death_saves"] = penalty + 1
+    save_state(state)
+    if total >= body:
+        print(f"Todesrettungswurf: [{die}] + {penalty} = {total} >= BODY {body} -> TOT.")
+    else:
+        print(f"Todesrettungswurf: [{die}] + {penalty} = {total} < BODY {body} -> überlebt diese Runde "
+              f"(nächster Wurf +{penalty + 1}). Stabilisieren: Erste Hilfe/Medizin DV 13.")
+
+
+def heal(amount):
+    state = _need_state()
+    p = _player(state)
+    before = _int(p.get("hp"))
+    p["hp"] = min(_int(p.get("max_hp"), before), before + amount)
+    if p["hp"] > 0:
+        p["death_saves"] = 0
+    _, wlabel = wound_penalty(p)
+    conds = p.setdefault("conditions", [])
+    for label in ("Schwer verwundet", "Sterbend"):
+        if label in conds and label != wlabel:
+            conds.remove(label)
+    save_state(state)
+    print(f"HP {before} -> {p['hp']} / {p.get('max_hp')}")
+
+
+def spend_luck(points):
+    state = _need_state()
+    p = _player(state)
+    luck = p.get("luck")
+    if not isinstance(luck, dict):
+        print("Dieser Spielstand hat keinen Glückspool.")
+        return
+    if points < 0:  # refill (rest)
+        luck["cur"] = luck.get("max", 0)
+    elif points > _int(luck.get("cur")):
+        print(f"Nicht genug Glück: {luck.get('cur')} übrig.")
+        return
+    else:
+        luck["cur"] = _int(luck.get("cur")) - points
+    save_state(state)
+    print(f"Glück: {luck['cur']}/{luck.get('max')}" + (f" (+{points} auf den nächsten Wurf)" if points > 0 else ""))
+
+
+def lose_humanity(spec):
+    state = _need_state()
+    p = _player(state)
+    n, sides, bonus = parse_dice(spec)
+    loss = sum(random.randint(1, sides) for _ in range(n)) + bonus
+    p["humanity"] = max(0, _int(p.get("humanity")) - loss)
+    emp = p["humanity"] // 10
+    save_state(state)
+    warn = " WARNUNG: unter 20 – Cyberpsychose-Gefahr!" if p["humanity"] < 20 else ""
+    print(f"Menschlichkeit -{loss} -> {p['humanity']} (effektiver EMP {emp}){warn}")
+
+
+def gain_ip(amount):
+    state = _need_state()
+    p = _player(state)
+    key = "ip" if _is_red(state) or "ip" in p else "xp"
+    p[key] = _int(p.get(key)) + amount
+    save_state(state)
+    print(f"{key.upper()} +{amount} -> {p[key]}")
+
+
+SKILL_COSTS_2D6 = {0: 3, 1: 4, 2: 6}  # old Neon Ash rules: new skill 3 XP, +2 4 XP, +3 6 XP
 
 
 def upgrade_skill(skill_name):
-    state = load_state()
-    if not state:
-        print("State not found.")
-        return
+    state = _need_state()
     p = _player(state)
     skills = p.setdefault("skills", {})
-    current = int(float(str(skills.get(skill_name, 0)).replace("+", "") or 0))
-    if current >= 3:
-        print(f"{skill_name} ist bereits auf +3 (Maximum).")
+    current = _int(skills.get(skill_name, 0))
+    if _is_red(state):
+        table = load_skills()
+        info = next((v for k, v in table.items() if k.lower() == skill_name.lower()), {})
+        if current >= 10:
+            print(f"{skill_name} ist bereits auf 10 (Maximum).")
+            return
+        mult = 60 if info.get("role") else (40 if info.get("x2") else 20)
+        cost, pool = (current + 1) * mult, "ip"
+    else:
+        if current >= 3:
+            print(f"{skill_name} ist bereits auf +3 (Maximum).")
+            return
+        cost, pool = SKILL_COSTS_2D6[current], "xp"
+    have = _int(p.get(pool))
+    if have < cost:
+        print(f"Nicht genug {pool.upper()}: {skill_name} {current} -> {current + 1} kostet {cost}, vorhanden {have}.")
         return
-    cost = SKILL_COSTS[current]
-    if p.get("xp", 0) < cost:
-        print(f"Nicht genug XP: {skill_name} +{current + 1} kostet {cost} XP, vorhanden {p.get('xp', 0)}.")
-        return
-    p["xp"] -= cost
-    # keep the save's number style (Neon Ash: ints, old saves: "+1" strings)
+    p[pool] = have - cost
     skills[skill_name] = current + 1 if isinstance(skills.get(skill_name, 0), int) else f"+{current + 1}"
     save_state(state)
-    print(f"{skill_name} auf +{current + 1} gesteigert (-{cost} XP). XP übrig: {p['xp']}")
+    print(f"{skill_name} {current} -> {current + 1} (-{cost} {pool.upper()}). {pool.upper()} übrig: {p[pool]}")
 
 
 def set_pause(mode):
-    state = load_state()
-    if not state:
-        print("State not found.")
-        return
+    state = _need_state()
     state["paused"] = (not state.get("paused", False)) if mode == "toggle" else (mode == "pause")
     save_state(state)
     print("paused" if state["paused"] else "running")
 
 
+# --------------------------------------------------------------------------
+# Map (fog of war)
+# --------------------------------------------------------------------------
+def find_node(state, ref):
+    nodes = (state.get("map") or {}).get("nodes") or []
+    ref_l = ref.strip().lower()
+    for n in nodes:
+        if ref_l in (str(n.get("id", "")).lower(), str(n.get("name", "")).lower()):
+            return n
+    hits = [n for n in nodes if ref_l in str(n.get("name", "")).lower()]
+    return hits[0] if len(hits) == 1 else None
+
+
+def neighbours(state, node_id):
+    out = []
+    for a, b in (state.get("map") or {}).get("edges") or []:
+        if a == node_id:
+            out.append(b)
+        elif b == node_id:
+            out.append(a)
+    return out
+
+
+def discover(ref):
+    state = _need_state()
+    node = find_node(state, ref)
+    if not node:
+        print(f"Ort '{ref}' steht nicht auf der Karte. Neuer Ort? In state.json unter map.nodes anlegen "
+              f"(id, name, type, x 0-100, y 0-100, danger, discovered) und mit map.edges verbinden.")
+        return
+    if node.get("discovered"):
+        print(f"'{node['name']}' ist bereits entdeckt.")
+        return
+    node["discovered"] = True
+    save_state(state)
+    print(f"Entdeckt: {node['name']}")
+
+
 def travel(target):
-    state = load_state()
-    if not state:
-        print("State not found.")
-        return
-    known = state.get("discovered_sectors") or []
-    if known and target not in known:
-        print(f"Unbekannter Sektor: {target}")
-        return
-    cost = 1 if _player(state).get("vehicles") or state.get("vehicles") else 2
-    if isinstance(state.get("location"), dict):
-        state["location"] = {"name": target, "danger_level": state["location"].get("danger_level", 1), "notes": ""}
+    state = _need_state()
+    p = _player(state)
+    cost = 1 if p.get("vehicles") or state.get("vehicles") else 2
+    nodes = (state.get("map") or {}).get("nodes")
+    if nodes:
+        node = find_node(state, target)
+        here = (state.get("location") or {}).get("node") if isinstance(state.get("location"), dict) else None
+        if not node or not node.get("discovered"):
+            print(f"Unbekanntes Ziel: {target}. Erst entdecken (engine.py discover).")
+            return
+        if here and node["id"] != here and node["id"] not in neighbours(state, here):
+            reachable = [find_node(state, n)["name"] for n in neighbours(state, here)
+                         if find_node(state, n) and find_node(state, n).get("discovered")]
+            print(f"Keine direkte Verbindung von hier nach {node['name']}. Erreichbar: {', '.join(reachable) or '–'}")
+            return
+        node["visited"] = True
+        state["location"] = {"name": node["name"], "node": node["id"], "danger_level": node.get("danger", 1), "notes": ""}
+        target = node["name"]
     else:
-        state["location"] = target
+        known = state.get("discovered_sectors") or []
+        if known and target not in known:
+            print(f"Unbekannter Sektor: {target}")
+            return
+        if isinstance(state.get("location"), dict):
+            state["location"] = {"name": target, "danger_level": state["location"].get("danger_level", 1), "notes": ""}
+        else:
+            state["location"] = target
     state["world_tick"] = state.get("world_tick", 0) + cost
     save_state(state)
     print(f"Gereist nach {target} (+{cost} Ticks, jetzt Tick {state['world_tick']})")
 
 
-if __name__ == "__main__":
-    args = sys.argv[1:]
+# --------------------------------------------------------------------------
+def main(args):
     cmd = args[0] if args else ""
+    a = args[1:]
     if cmd == "init":
-        rpgpaths.ensure_save_dir()
-        print(f"Save dir ready: {rpgpaths.SAVE_DIR}")
+        rpgpaths.ensure_save_dir(a[0] if a else "neon_ash")
+        print(f"Spielstand bereit: {rpgpaths.SAVE_DIR}")
+    elif cmd == "check" and a:
+        skill_check(a[0], _int(a[1]) if len(a) > 1 else None, _int(a[2]) if len(a) > 2 else 0)
     elif cmd == "roll":
-        mod = int(args[1]) if len(args) > 1 else 0
-        dv = int(args[2]) if len(args) > 2 else None
-        roll_dice(mod, dv)
-    elif cmd == "upgrade" and len(args) > 1:
-        upgrade_skill(args[1])
+        roll_dice(_int(a[0]) if a else 0, _int(a[1]) if len(a) > 1 else None)
+    elif cmd == "damage" and a:
+        loc = next((x for x in a[1:] if x in ("head", "body", "kopf", "körper")), "body")
+        damage(a[0], "head" if loc in ("head", "kopf") else "body", "--ap" in a)
+    elif cmd == "deathsave":
+        death_save()
+    elif cmd == "heal" and a:
+        heal(_int(a[0]))
+    elif cmd == "luck" and a:
+        spend_luck(-1 if a[0] in ("rest", "voll") else _int(a[0]))
+    elif cmd == "humanity" and a:
+        lose_humanity(a[0])
+    elif cmd in ("ip", "xp") and a:
+        gain_ip(_int(a[0]))
+    elif cmd == "upgrade" and a:
+        upgrade_skill(a[0])
     elif cmd in ("pause", "unpause", "toggle"):
         set_pause(cmd)
-    elif cmd == "travel" and len(args) > 1:
-        travel(args[1])
+    elif cmd == "discover" and a:
+        discover(a[0])
+    elif cmd == "travel" and a:
+        travel(a[0])
     else:
         print(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

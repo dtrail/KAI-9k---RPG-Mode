@@ -16,6 +16,8 @@ from urllib.parse import quote
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402
+import mapview  # noqa: E402
+import providers  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
@@ -34,7 +36,15 @@ ELEVEN_MODELS = ["eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_
 
 DEFAULT_SETTINGS = {
     "audio_enabled": False,
-    "tts_engine": "gemini",  # 'gemini', 'elevenlabs', 'off'
+    "tts_engine": "gemini",  # 'gemini', 'elevenlabs', 'edge', 'azure', 'local', 'off'
+    "azure_api_key": "",
+    "azure_region": "westeurope",
+    "image_engine": "off",  # 'pollinations', 'cloudflare', 'gemini', 'off'
+    "image_style": providers.DEFAULT_IMAGE_STYLE,
+    "cloudflare_account_id": "",
+    "cloudflare_api_token": "",
+    "pollinations_token": "",
+    "gemini_image_model": providers.GEMINI_IMAGE_MODELS[0],
     "gemini_api_key": "",
     "elevenlabs_api_key": "",
     "voices": {
@@ -396,6 +406,23 @@ def assign_voice(key, gender, engine, sett, chars, catalog=None):
     gender = normalize_gender(gender, "unknown")
     char = chars.get(key, {}) if isinstance(chars, dict) else {}
 
+    if engine in ("edge", "azure", "local"):
+        if engine == "local":
+            table = {k: v.get("gender", "unknown") for k, v in (catalog or {}).get("local", {}).items()} \
+                or {k: v["gender"] for k, v in providers.local_voices().items()}
+        else:
+            table = providers.neural_voices(engine)
+        field = "local_voice" if engine == "local" else "neural_voice"
+        explicit = char.get(field)
+        if explicit in table and (gender == "unknown" or table[explicit] == gender):
+            return explicit
+        pool = sorted(v for v, g in table.items() if g == gender) or sorted(table)
+        if not pool:
+            return None
+        if key == "gm" and engine != "local":
+            return "de-DE-ConradNeural" if gender != "female" else "de-DE-KatjaNeural"
+        return pool[_det_index(key, len(pool))]
+
     if engine == "gemini":
         explicit = (sett.get("voices") or {}).get(key) or char.get("gemini_voice")
         if explicit:
@@ -566,12 +593,12 @@ if not os.path.exists(SETTINGS_PATH):
 class TTSRequest(BaseModel):
     text: str
     speaker: str = "gm"
-    engine: str = "gemini"
+    engine: str = ""  # empty = engine from settings
     style: str = ""
     gender: str = ""
 
 class TTSSceneRequest(BaseModel):
-    engine: str = "gemini"
+    engine: str = ""  # empty = engine from settings
 
 
 def load_json(path):
@@ -774,13 +801,39 @@ def get_index():
             <select id="tts-engine"  style="width:100%">
                 <option value="gemini">Gemini Flash TTS (Default, Free Tier)</option>
                 <option value="elevenlabs">ElevenLabs Cloud</option>
+                <option value="edge">Edge-Stimmen (gratis, ohne Key, inoffiziell)</option>
+                <option value="azure">Azure Speech (Free Tier F0, Key nötig)</option>
+                <option value="local">Lokal auf dem Handy (Piper, offline, gratis)</option>
                 <option value="off">Aus</option>
-            </select><br><br>
+            </select>
+            <div id="local-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div><br>
             <label>Gemini API Key:</label>
             <input type="password" id="gemini-key" autocomplete="off" placeholder="Gemini API Key hier eintragen" style="width:100%" ><br><br>
             <label>ElevenLabs API Key:</label>
             <input type="password" id="el-key" autocomplete="off" placeholder="xi-api-key hier eintragen" style="width:100%">
             <br><br>
+            <label>Azure Speech Key / Region:</label>
+            <div style="display:flex; gap:4px;">
+              <input type="password" id="azure-key" autocomplete="off" placeholder="Azure Speech Key" style="flex:2">
+              <input type="text" id="azure-region" placeholder="westeurope" style="flex:1">
+            </div><br>
+            <h3 style="margin-top:10px;">Szenenbilder</h3>
+            <label>Bild-Engine:</label><br>
+            <select id="image-engine" style="width:100%">
+                <option value="off">Aus</option>
+                <option value="pollinations">Pollinations (gratis, ohne Key, mit Wasserzeichen)</option>
+                <option value="cloudflare">Cloudflare Workers AI FLUX (Gratis-Kontingent pro Tag)</option>
+                <option value="gemini">Gemini Bild (Gemini Key, Free Tier nicht garantiert)</option>
+            </select><br><br>
+            <label>Bildstil (wird an jeden Prompt angehängt):</label>
+            <input type="text" id="image-style" style="width:100%"><br><br>
+            <label>Cloudflare Account-ID / API-Token:</label>
+            <div style="display:flex; gap:4px;">
+              <input type="text" id="cf-account" placeholder="Account-ID" style="flex:1">
+              <input type="password" id="cf-token" autocomplete="off" placeholder="API-Token (Workers AI)" style="flex:1">
+            </div><br>
+            <label>Pollinations Token (optional):</label>
+            <input type="password" id="poll-token" autocomplete="off" placeholder="optional" style="width:100%"><br><br>
             <button onclick="saveSettings()" style="background:#00bfa5;color:#000;border:none;padding:8px 16px;border-radius:4px;font-weight:bold;margin-bottom:10px;">Einstellungen speichern</button>
 
             <h3 style="margin-top:15px;">Charakter-Stimmen (Gender ist fest)</h3>
@@ -836,6 +889,13 @@ async function loadModels(fromApi) {
     }
     fillSelect('tts-model-gemini', g, settingsCache.gemini_model);
     fillSelect('tts-model-eleven', e, settingsCache.eleven_model);
+    try {
+        let h = await (await fetch('/api/health')).json();
+        let ls = document.getElementById('local-status');
+        ls.innerText = (h.local_voices.length ? '✅ Lokale Stimmen: ' + h.local_voices.join(', ') : '⚪ Keine lokale Stimme installiert')
+            + ' • ' + (h.edge_ready ? '✅ edge-tts bereit' : '⚪ edge-tts fehlt')
+            + ((h.local_voices.length && h.edge_ready) ? '' : ' → Installation: sh /root/rpg/install_local_tts.sh');
+    } catch (err) {}
 }
 
 function statRow(label, value) {
@@ -875,6 +935,13 @@ async function loadData() {
     document.getElementById('elevenlabs-sub').checked = !!sData.elevenlabs_subscription;
     document.getElementById('gemini-key').value = sData.gemini_api_key || "";
     document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
+    document.getElementById('azure-key').value = sData.azure_api_key || "";
+    document.getElementById('azure-region').value = sData.azure_region || "westeurope";
+    document.getElementById('image-engine').value = sData.image_engine || "off";
+    document.getElementById('image-style').value = sData.image_style || "";
+    document.getElementById('cf-account').value = sData.cloudflare_account_id || "";
+    document.getElementById('cf-token').value = sData.cloudflare_api_token || "";
+    document.getElementById('poll-token').value = sData.pollinations_token || "";
     document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
     document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
     document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";
@@ -926,6 +993,13 @@ async function saveSettings(skipLoad) {
         gemini_model: document.getElementById('tts-model-gemini').value,
         eleven_model: document.getElementById('tts-model-eleven').value,
         elevenlabs_subscription: document.getElementById('elevenlabs-sub').checked,
+        azure_api_key: document.getElementById('azure-key').value,
+        azure_region: document.getElementById('azure-region').value.trim(),
+        image_engine: document.getElementById('image-engine').value,
+        image_style: document.getElementById('image-style').value,
+        cloudflare_account_id: document.getElementById('cf-account').value.trim(),
+        cloudflare_api_token: document.getElementById('cf-token').value,
+        pollinations_token: document.getElementById('poll-token').value,
     };
     Object.assign(settingsCache, settings);
     await fetch('/api/settings', {
@@ -1039,6 +1113,9 @@ def api_get_settings():
     sett.update(rpgpaths.load_json(SETTINGS_PATH, {}) or {})
     return sett
 
+SECRET_KEYS = ("gemini_api_key", "elevenlabs_api_key", "azure_api_key", "cloudflare_api_token", "pollinations_token")
+
+
 @app.post("/api/settings")
 def api_save_settings(data: dict):
     # Merge over existing settings so partial UI posts never wipe API keys
@@ -1060,7 +1137,7 @@ def api_save_settings(data: dict):
             merged[k] = v
     # Never let an empty string from the form erase a stored key on a
     # settings-only save... except explicit engine/model changes still apply.
-    for k in ("gemini_api_key", "elevenlabs_api_key"):
+    for k in SECRET_KEYS:
         if not data.get(k) and current.get(k):
             merged[k] = current[k]
     save_json(SETTINGS_PATH, merged)
@@ -1172,6 +1249,39 @@ def synthesize_segments(segments, engine, sett, chars, catalog):
             except HTTPException as e:
                 raise HTTPException(status_code=e.status_code, detail=f"ElevenLabs TTS ({key}): {e.detail}")
         return b"".join(out), "audio/mpeg"
+
+    try:
+        if engine == "edge":
+            out = []
+            for key, _d, _g, _s, diag in segments:
+                rec = resolved[key]
+                voice = assign_voice(key, rec.get("gender", "unknown"), "edge", sett, chars, catalog)
+                out.append(providers.edge_tts(diag, voice, rec.get("pitch_factor", 1.0), rec.get("speed", 1.0)))
+            return b"".join(out), "audio/mpeg"
+
+        if engine == "azure":
+            pcm, rate = [], 24000
+            for key, _d, _g, style_hint, diag in segments:
+                rec = resolved[key]
+                voice = assign_voice(key, rec.get("gender", "unknown"), "azure", sett, chars, catalog)
+                chunk, rate = providers.azure_tts(diag, voice, sett.get("azure_api_key", ""), sett.get("azure_region", ""),
+                                                  rec.get("pitch_factor", 1.0), style_hint or rec.get("style", ""))
+                pcm.append(chunk + bytes(2 * int(rate * 0.25)))
+            data = b"".join(pcm)
+            return wav_header(sample_rate=rate, data_size=len(data)) + data, "audio/wav"
+
+        if engine == "local":
+            cat = {"local": providers.local_voices()}
+            if not cat["local"]:
+                raise providers.ProviderError(400, "Keine lokale Stimme installiert: sh /root/rpg/install_local_tts.sh")
+            req = []
+            for key, _d, _g, style_hint, diag in segments:
+                rec = resolved[key]
+                req.append({"text": diag, "voice": assign_voice(key, rec.get("gender", "unknown"), "local", sett, chars, cat),
+                            "pitch": rec.get("pitch_factor", 1.0), "style": style_hint or rec.get("style", "")})
+            return providers.local_tts(req), "audio/wav"
+    except providers.ProviderError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
 
     raise HTTPException(status_code=400, detail="TTS-Engine ist aus oder unbekannt")
 
@@ -1342,7 +1452,9 @@ def api_post_scene(data: dict):
 def api_models():
     """TTS models the provider really offers for the stored key (fallback: static list)."""
     sett = load_json(SETTINGS_PATH)
-    out = {"gemini": GEMINI_TTS_MODELS, "elevenlabs": ELEVEN_MODELS, "errors": {}}
+    out = {"gemini": GEMINI_TTS_MODELS, "elevenlabs": ELEVEN_MODELS, "errors": {},
+           "local": providers.local_voices(), "edge_ready": providers.venv_ready("edge-tts"),
+           "image_engines": providers.IMAGE_ENGINES}
     if sett.get("gemini_api_key"):
         try:
             out["gemini"] = list_gemini_tts_models(sett["gemini_api_key"]) or GEMINI_TTS_MODELS
@@ -1356,6 +1468,45 @@ def api_models():
     return out
 
 
+@app.post("/api/image")
+def api_image(data: dict):
+    """Register a scene picture and start generating it in the background -> {"id", "url"}.
+    hud.py --image calls this and puts the url into a kai-ui image node; Kai's image
+    loader then waits on GET /img/<id> until the picture is ready (cached afterwards)."""
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt fehlt")
+    sett = load_json(SETTINGS_PATH)
+    try:
+        iid = providers.register_image(prompt[:1000], sett)
+    except providers.ProviderError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    providers.prefetch_image(iid, sett)
+    return {"id": iid, "url": f"{rpgpaths.WEBUI_URL}img/{iid}"}
+
+
+@app.get("/img/{iid}")
+def get_image(iid: str):
+    if not re.fullmatch(r"[0-9a-f]{16}", iid):
+        raise HTTPException(status_code=404, detail="Unbekanntes Bild")
+    try:
+        data, mime = providers.ensure_image(iid, load_json(SETTINGS_PATH))
+    except providers.ProviderError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.get("/map.svg")
+def map_svg():
+    """Fog-of-war map for the kai-ui image node in the HUD (hud.py adds ?v=<hash> to bust caches)."""
+    st = rpgpaths.load_json(STATE_PATH, {}) or {}
+    if not mapview.has_map(st):
+        raise HTTPException(status_code=404, detail="Spielstand hat keine Karte (map.nodes)")
+    return Response(content=mapview.svg(st), media_type="image/svg+xml",
+                    headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/health")
 def api_health():
-    return {"ok": True, "save_dir": rpgpaths.SAVE_DIR, "state": os.path.exists(STATE_PATH)}
+    return {"ok": True, "save_dir": rpgpaths.SAVE_DIR, "state": os.path.exists(STATE_PATH),
+            "local_voices": sorted(providers.local_voices()), "edge_ready": providers.venv_ready("edge-tts")}

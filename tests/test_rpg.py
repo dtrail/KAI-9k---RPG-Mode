@@ -26,6 +26,7 @@ KAI_TYPES = {
     "text_input": {"label", "placeholder", "value", "multiline"},
     "alert": {"message", "title", "severity"}, "chip_group": {"chips", "selection"},
     "tabs": {"tabs", "selectedIndex"}, "quote": {"text", "source"},
+    "image": {"url", "alt", "height", "aspectRatio"},
     "list": {"items", "ordered"}, "table": {"headers", "rows"}, "badge": {"value", "color"},
 }
 ACTIONS = {"callback": {"event", "data", "collectFrom"}, "open_url": {"url"}, "copy_to_clipboard": {"text"}}
@@ -120,7 +121,7 @@ class HudTests(unittest.TestCase):
                          ["Aktion", "Charakter", "Inventar", "Quests", "Karte", "TTS & Audio"])
         self.assertIn("Drohnen", json.dumps(ui, ensure_ascii=False))
         dumped = json.dumps(ui, ensure_ascii=False)
-        self.assertIn("Humanity 48", dumped)  # known extra stat -> status badge
+        self.assertIn("Menschl. 48", dumped)  # humanity -> status badge
         self.assertNotIn('["humanity", "48"]', dumped)  # ...and not repeated in Weitere Stats
 
     def test_neon_ash_nested_save(self):
@@ -300,7 +301,8 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.runtime, "hack.py")))
         guard_dir = os.path.join(self.env["RPG_SAVE_DIR"], "guard")
         evidence = [d for d in os.listdir(guard_dir) if d != "guard.log"]
-        diff = open(os.path.join(guard_dir, evidence[0], "changes.diff")).read()
+        with open(os.path.join(guard_dir, evidence[0], "changes.diff")) as f:
+            diff = f.read()
         self.assertIn("broken by a model", diff)
         self.assertTrue(os.path.exists(os.path.join(guard_dir, evidence[0], "untracked", "hack.py")))
 
@@ -330,3 +332,198 @@ def tearDownModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def red_state():
+    """Fresh copy of the Neon Ash RED template (1d10 rules + map)."""
+    with open(os.path.join(ROOT, "templates", "neon_ash", "state.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class RedRulesTests(unittest.TestCase):
+    def setUp(self):
+        import engine
+        self.engine = engine
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+
+    def run_engine(self, *args):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.engine.main(list(args))
+        return out.getvalue()
+
+    def p(self):
+        return rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]
+
+    def test_check_uses_stat_plus_skill_and_crit(self):
+        # INT 6 + Interface 4 ; die 10 -> crit adds second die 3
+        with mock.patch("random.randint", side_effect=[10, 3]):
+            out = self.run_engine("check", "interface", "15")
+        self.assertIn("INT 6 + Interface 4", out)
+        self.assertIn("= 23", out)
+        self.assertIn("ERFOLG", out)
+        with mock.patch("random.randint", side_effect=[1, 4]):
+            out = self.run_engine("check", "Pistole", "13")
+        self.assertIn("PATZER", out)
+        self.assertIn("= 6", out)  # REF 6 + Pistole 3 + 1 - 4
+
+    def test_tie_goes_to_defender_and_wound_penalty(self):
+        with mock.patch("random.randint", return_value=5):
+            self.assertIn("FEHLSCHLAG", self.run_engine("check", "Pistole", "14"))  # 6+3+5 = 14
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        st["player"]["hp"] = 10
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        with mock.patch("random.randint", return_value=5):
+            out = self.run_engine("check", "Pistole")
+        self.assertIn("Schwer verwundet -2", out)
+        self.assertIn("= 12", out)
+
+    def test_damage_armor_ablation_and_crit(self):
+        with mock.patch("random.randint", side_effect=[6, 6, 2]):  # 14 +5 crit = 19, SP 7 -> 12
+            out = self.run_engine("damage", "3d6")
+        self.assertIn("kritische Verletzung", out)
+        p = self.p()
+        self.assertEqual(p["hp"], 28)
+        self.assertEqual(p["armor"]["body"]["sp"], 6)
+        with mock.patch("random.randint", side_effect=[6, 6, 6, 6, 6]):
+            self.run_engine("damage", "5d6", "head")  # no helmet: (30+5)*2
+        self.assertEqual(self.p()["hp"], 0)
+        self.assertIn("Sterbend", self.p()["conditions"])
+
+    def test_upgrade_costs_ip(self):
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        st["player"]["ip"] = 100
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        self.assertIn("-80 IP", self.run_engine("upgrade", "Pistole"))       # 3 -> 4: 4 x 20
+        self.assertIn("Nicht genug IP", self.run_engine("upgrade", "Medizin"))  # x2 skill: 40
+        self.assertEqual(self.p()["skills"]["Pistole"], 4)
+        self.assertEqual(self.p()["ip"], 20)
+
+    def test_fog_of_war_travel(self):
+        self.assertIn("Erst entdecken", self.run_engine("travel", "markt"))
+        self.assertIn("Entdeckt", self.run_engine("discover", "Schwarzmarkt"))
+        self.assertIn("Keine direkte Verbindung", self.run_engine("travel", "markt"))
+        self.assertIn("Gereist", self.run_engine("travel", "datenfluss"))
+        self.assertIn("Gereist", self.run_engine("travel", "markt"))
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertEqual(st["location"]["node"], "markt")
+        self.assertEqual(st["location"]["danger_level"], 3)
+        self.assertEqual(st["world_tick"], 4)
+
+    def test_init_from_template_never_overwrites(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, {"mine": True})
+        rpgpaths.ensure_save_dir("neon_ash")
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), {"mine": True})
+
+
+class MapTests(unittest.TestCase):
+    def setUp(self):
+        import mapview
+        self.mapview = mapview
+        self.st = red_state()
+
+    def test_svg_hides_undiscovered_places(self):
+        svg = self.mapview.svg(self.st)
+        self.assertIn("Safehouse", svg)
+        self.assertNotIn("Kurogane", svg)
+        self.assertIn("Entdeckt: 3/10", svg)
+        import xml.dom.minidom
+        xml.dom.minidom.parseString(svg)  # well-formed
+
+    def test_grid_and_legend(self):
+        cells, legend = self.mapview.grid(self.st)
+        flat = [c for row in cells for c in row]
+        self.assertEqual(flat.count("📍"), 1)
+        self.assertIn("❔", flat)
+        self.assertTrue(any("im Nebel" in x for x in legend))
+
+    def test_hud_map_tab_with_and_without_server(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, self.st)
+        with mock.patch.object(hud, "webui_running", return_value=False):
+            tab = hud.build_hud(self.st)["children"][-1]["tabs"][4]["children"]
+        self.assertEqual(tab[1]["type"], "table")
+        buttons = [b["label"] for c in tab if c["type"] == "column" for b in c["children"]]
+        self.assertEqual(sorted(buttons), ["Bar 'Datenfluss' – Sektor 3", "Kiosk 24/7 – Sektor 1"])
+        with mock.patch.object(hud, "webui_running", return_value=True):
+            tab = hud.build_hud(self.st)["children"][-1]["tabs"][4]["children"]
+        self.assertEqual(tab[1]["type"], "image")
+        self.assertIn("/map.svg?v=", tab[1]["url"])
+
+    def test_red_hud_badges_and_skill_totals(self):
+        with mock.patch.object(hud, "webui_running", return_value=False):
+            h = hud.build_hud(self.st)
+        badges = [b["value"] for b in h["children"][0]["children"][0]["children"]]
+        self.assertEqual(badges, ["HP 40/40", "SP 0/7", "Glück 5/5", "Menschl. 58", "500 Cr", "IP 0", "PAUSIERT"])
+        dumped = json.dumps(h, ensure_ascii=False)
+        self.assertIn('["Interface", "4", "INT → 10"]', dumped)
+        errors = []
+        walk(h, errors)
+        self.assertEqual(errors, [])
+
+
+class ProviderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        import server
+        import providers
+        cls.server, cls.providers = server, providers
+        cls.client = TestClient(server.app)
+
+    def setUp(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, {"id": "2", "text": '[Erzähler]: Regen.\n[Mira|w]: "Hallo."'})
+        self.client.post("/api/settings", json={"audio_enabled": True, "azure_api_key": "az", "azure_region": "westeurope"})
+
+    def test_map_svg_endpoint(self):
+        r = self.client.get("/map.svg")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"].split(";")[0], "image/svg+xml")
+
+    def test_azure_ssml_and_gendered_voices(self):
+        sent = []
+        def fake(req, timeout=0):
+            sent.append(req)
+            buf = io.BytesIO()
+            import wave
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\x01\x00" * 100)
+            return mock.MagicMock(__enter__=lambda s: mock.MagicMock(read=lambda: buf.getvalue()), __exit__=lambda *a: False)
+        with mock.patch("urllib.request.urlopen", fake):
+            r = self.client.post("/api/tts_scene", json={"engine": "azure"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.content[:4], b"RIFF")
+        self.assertEqual(sent[0].full_url, "https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1")
+        self.assertEqual(sent[0].headers["Ocp-apim-subscription-key"], "az")
+        mira = sent[1].data.decode()
+        voice = mira.split('voice name="')[1].split('"')[0]
+        self.assertEqual(self.providers.neural_voices("azure")[voice], "female")
+
+    def test_local_and_edge_without_install_give_hint(self):
+        with mock.patch.object(self.providers, "VENV_DIR", "/nonexistent"):
+            for engine in ("local", "edge"):
+                r = self.client.post("/api/tts_scene", json={"engine": engine})
+                self.assertEqual(r.status_code, 400, r.text)
+                self.assertIn("install_local_tts.sh", r.json()["detail"])
+
+    def test_image_register_and_lazy_fetch(self):
+        self.client.post("/api/settings", json={"image_engine": "off"})
+        self.assertEqual(self.client.post("/api/image", json={"prompt": "x"}).status_code, 400)
+        self.client.post("/api/settings", json={"image_engine": "pollinations"})
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        with mock.patch.dict(self.providers.GENERATORS, {"pollinations": lambda p, s: png}), \
+                mock.patch.object(self.providers, "prefetch_image", lambda *a: None):
+            res = self.client.post("/api/image", json={"prompt": "neon bar"}).json()
+            self.assertTrue(res["url"].endswith("/img/" + res["id"]))
+            r = self.client.get("/img/" + res["id"])
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"], "image/png")
+        self.assertEqual(self.client.get("/img/../../etc").status_code, 404)
+
+    def test_pollinations_retries_after_rate_limit(self):
+        err = self.providers.ProviderError(402, "Pollinations: HTTP 402 Free limit reached. Retry after 3s")
+        with mock.patch.object(self.providers, "_http", side_effect=[err, b"img"]) as h, \
+                mock.patch("time.sleep") as sl:
+            self.assertEqual(self.providers.gen_pollinations("x", {}), b"img")
+        self.assertEqual(h.call_count, 2)
+        sl.assert_called_once_with(5)

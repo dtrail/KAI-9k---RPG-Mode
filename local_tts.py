@@ -1,0 +1,133 @@
+"""Offline German TTS on the phone (Piper voices via sherpa-onnx). Free, no API key.
+
+Runs inside its own venv (created by install_local_tts.sh under rpg_save/tts/),
+called by server.py:
+
+    <venv>/bin/python local_tts.py synth  < request.json  > audio.wav
+    <venv>/bin/python local_tts.py list                     # installed voices as JSON
+
+request.json: {"segments": [{"text": "...", "voice": "thorsten-medium", "sid": 0,
+                             "speed": 1.0, "pitch": 1.0}], "pause_ms": 250}
+Benchmark on a Galaxy S22-class phone (3 cores): ~4x faster than real time.
+"""
+import array
+import io
+import json
+import os
+import sys
+import wave
+
+TTS_DIR = os.path.join(os.environ.get("RPG_SAVE_DIR", "/root/rpg_save"), "tts")
+MODELS_DIR = os.path.join(TTS_DIR, "models")
+
+# voice id -> gender, label, speakers (sid -> style keyword) ; ids match the sherpa-onnx release names
+VOICES = {
+    "thorsten-medium": {"gender": "male", "label": "Thorsten (m, klar)"},
+    "thorsten-high": {"gender": "male", "label": "Thorsten HQ (m, langsamer)"},
+    "karlsson-low": {"gender": "male", "label": "Karlsson (m, rau)"},
+    "pavoque-low": {"gender": "male", "label": "Pavoque (m, tief)"},
+    "thorsten_emotional-medium": {"gender": "male", "label": "Thorsten emotional (m, 8 Stimmungen)",
+                                  "speakers": {0: "amüsiert", 1: "wütend", 2: "angewidert", 3: "betrunken",
+                                               4: "neutral", 5: "müde", 6: "überrascht", 7: "flüsternd"}},
+    "kerstin-low": {"gender": "female", "label": "Kerstin (w)"},
+    "eva_k-x_low": {"gender": "female", "label": "Eva (w, leicht)"},
+    "ramona-low": {"gender": "female", "label": "Ramona (w)"},
+}
+STYLE_WORDS = {  # style text from the speaker tag -> emotional speaker id
+    1: ("wütend", "zornig", "aggressiv", "angry", "brüllt", "schreit"),
+    7: ("flüster", "leise", "whisper", "gedämpft"),
+    3: ("betrunken", "lallend", "drunk"),
+    5: ("müde", "erschöpft", "sleepy", "verschlafen"),
+    6: ("überrascht", "erschrocken", "surprised", "hektisch"),
+    0: ("amüsiert", "spöttisch", "lachend", "ironisch", "amused"),
+    2: ("angewidert", "verächtlich", "disgusted"),
+}
+
+
+def installed():
+    out = {}
+    for vid, meta in VOICES.items():
+        d = os.path.join(MODELS_DIR, f"vits-piper-de_DE-{vid}")
+        onnx = os.path.join(d, f"de_DE-{vid}.onnx")
+        if os.path.exists(onnx):
+            out[vid] = dict(meta, path=d)
+    return out
+
+
+def style_sid(voice, style):
+    if not VOICES.get(voice, {}).get("speakers") or not style:
+        return 4 if VOICES.get(voice, {}).get("speakers") else 0
+    s = style.lower()
+    for sid, words in STYLE_WORDS.items():
+        if any(w in s for w in words):
+            return sid
+    return 4
+
+
+_engines = {}
+
+
+def engine(voice):
+    import sherpa_onnx
+    if voice not in _engines:
+        d = installed()[voice]["path"]
+        cfg = sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(
+            vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                model=os.path.join(d, f"de_DE-{voice}.onnx"), tokens=os.path.join(d, "tokens.txt"),
+                data_dir=os.path.join(d, "espeak-ng-data")),
+            num_threads=min(3, os.cpu_count() or 1)))
+        _engines[voice] = sherpa_onnx.OfflineTts(cfg)
+    return _engines[voice]
+
+
+def resample(samples, factor):
+    """Tiny pitch nudge (also shifts tempo slightly) - same idea as server.pitch_shift_pcm16."""
+    if abs(factor - 1.0) < 0.005:
+        return samples
+    n = len(samples)
+    out_len = max(1, int(n / factor))
+    res = []
+    for i in range(out_len):
+        src = i * factor
+        j = int(src)
+        if j >= n - 1:
+            res.append(samples[-1])
+        else:
+            frac = src - j
+            res.append(samples[j] * (1 - frac) + samples[j + 1] * frac)
+    return res
+
+
+def synth(req):
+    have = installed()
+    if not have:
+        raise SystemExit("Keine lokalen Stimmen installiert (install_local_tts.sh).")
+    pcm = array.array("h")
+    rate = 22050
+    for seg in req.get("segments", []):
+        voice = seg.get("voice") if seg.get("voice") in have else next(iter(have))
+        sid = seg.get("sid")
+        if sid is None:
+            sid = style_sid(voice, seg.get("style", ""))
+        audio = engine(voice).generate(seg["text"], sid=int(sid), speed=float(seg.get("speed", 1.0)))
+        rate = audio.sample_rate
+        samples = resample(list(audio.samples), max(0.94, min(1.06, float(seg.get("pitch", 1.0)))))
+        pcm.extend(max(-32768, min(32767, int(x * 32767))) for x in samples)
+        pcm.extend([0] * int(rate * req.get("pause_ms", 250) / 1000))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "list":
+        print(json.dumps({k: {kk: vv for kk, vv in v.items() if kk != "path"} for k, v in installed().items()}))
+    elif cmd == "synth":
+        sys.stdout.buffer.write(synth(json.load(sys.stdin)))
+    else:
+        print(__doc__)

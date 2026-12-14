@@ -25,15 +25,23 @@ WEBUI_PORT = int(os.environ.get("RPG_WEBUI_PORT", "8000"))
 WEBUI_URL = os.environ.get("RPG_WEBUI_URL", f"http://127.0.0.1:{WEBUI_PORT}/")
 
 
-def ensure_save_dir():
-    """Create the save dir and copy missing template files into it (never overwrites)."""
+def ensure_save_dir(template="neon_ash"):
+    """Create the save dir and copy missing files from a template (never overwrites).
+
+    neon_ash    -> templates/neon_ash/ + the Neon Ash rulebook (rules.md in the repo root)
+    empty_world -> templates/empty_world/ (placeholders for a custom world)
+    """
     os.makedirs(SAVE_DIR, exist_ok=True)
-    if os.path.isdir(TEMPLATE_DIR):
-        for name in ("state.json", "rules.md", "log.md"):
-            dst = os.path.join(SAVE_DIR, name)
-            src = os.path.join(TEMPLATE_DIR, name)
-            if not os.path.exists(dst) and os.path.exists(src):
-                shutil.copyfile(src, dst)
+    tdir = os.path.join(RPG_ROOT, "templates", template)
+    if not os.path.isdir(tdir):
+        tdir = TEMPLATE_DIR
+    sources = {name: os.path.join(tdir, name) for name in ("state.json", "rules.md", "log.md")}
+    if not os.path.exists(sources["rules.md"]):
+        sources["rules.md"] = os.path.join(RPG_ROOT, "rules.md")
+    for name, src in sources.items():
+        dst = os.path.join(SAVE_DIR, name)
+        if not os.path.exists(dst) and os.path.exists(src):
+            shutil.copyfile(src, dst)
 
 
 def _lenient(raw):

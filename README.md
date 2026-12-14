@@ -34,10 +34,26 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 
 ---
 
-## 🌍 Cyberpunk RED Lite & Custom Worlds
+## 🌍 Rules: Neon Ash (Cyberpunk-RED-style) & Custom Worlds
 
-- **Default Setting:** Out of the box, the engine runs **"Neon Ash"**, a gritty, turn-based cyberpunk setting inspired by *Cyberpunk RED Lite* (attributes, skills, combat ticks, hacking, and inventory management).
-- **Custom Worlds:** Want fantasy, horror, or post-apocalypse? Use the included template in `templates/empty_world/` or simply **prompt your Kai AI** directly in the chat to generate a brand new world, rules, and starting location based on your custom prompt!
+- **Default setting: "Neon Ash"**, a gritty cyberpunk city with its own rulebook ([`rules.md`](rules.md)) based on the mechanics of *Cyberpunk RED* (written in our own words, not official material):
+  - **1d10 + STAT + skill vs. DV** (9 easy … 29 superhuman). A 10 explodes (+1d10), a 1 fumbles (−1d10).
+  - **10 stats** (INT, REF, DEX, TECH, COOL, WILL, LUCK, MOVE, BODY, EMP) and ~50 skills ([`data/skills.json`](data/skills.json)).
+  - **HP, wounds and death saves**, **armor SP with ablation**, critical injuries, head shots.
+  - **Humanity & cyberware**: every implant costs humanity, and EMP drops with it (cyberpsychosis below 20).
+  - **Luck pool**, **netrunning** (Interface, ICE, programs), **improvement points (IP)**, economy.
+- **The GM never does the maths.** `engine.py` handles every rule: `check "<Skill>" <DV>`, `damage 3d6 [head]`, `deathsave`, `heal`, `luck`, `humanity`, `ip`, `upgrade`, `discover`, `travel`.
+- **Custom worlds:** use `templates/empty_world/` (`engine.py init empty_world`) or ask your Kai AI to generate a new world, rules and starting location.
+- Old saves without `"ruleset": "neon_ash_red"` keep working with the old 2d6 rules.
+
+### 🗺️ Fog-of-war map
+
+The **🗺️ Karte** tab in the in-chat HUD shows a city map that reveals itself as you play:
+
+- Places live in `state.json` → `map.nodes` (position, type, danger, `discovered`, `visited`), roads in `map.edges`.
+- Unknown places stay hidden; places next to a known one show up as **?**.
+- With the WebUI running, the HUD shows the map as an **image** (`/map.svg`, drawn by the server). Without it, an **emoji grid** is shown instead. Either way, the map stays inside the Kai chat; you never have to switch apps.
+- Travel buttons only list known places you can reach from where you are.
 
 ---
 
@@ -49,7 +65,7 @@ To keep your game saves safe and never overwrite them with `git pull`, the engin
 - **`/root/rpg/`** — The clean Git repository containing code, templates, prompts, and documentation.
 - **`/root/rpg_save/`** — Your private save directory containing `state.json`, `log.md`, and `rules.md`.
 
-On first start, the AI automatically copies the templates from `templates/empty_world/` into `/root/rpg_save/` if the folder doesn't exist yet. All gameplay changes and saves happen **exclusively** in `/root/rpg_save/`.
+On first start, `engine.py init` copies the Neon Ash template (`templates/neon_ash/`, incl. map and rulebook) into `/root/rpg_save/`, but never overwrites existing files. **Starting a new game:** rename the old folder first (e.g. `mv /root/rpg_save /root/rpg_save_old`), then run `python3 /root/rpg/engine.py init`. All gameplay changes and saves happen **exclusively** in `/root/rpg_save/`.
 
 ### 🔄 Updating the Game
 When you want to pull new features from the repository:
@@ -89,7 +105,7 @@ Your save files under `/root/rpg_save/` remain completely untouched and are neve
 ### 🔮 Future Roadmap
 - Multiplayer via self-hosted local server (FastAPI / WebSockets) in Kai's Alpine environment, shareable over LAN or exposed via SSH tunnel / secured internet access.
 - Dynamic audio system (`/music/ambient/` and `/music/combat/`).
-- Local image generation via `llama.cpp` / small diffusion models.
+- Fully local image generation on the phone (small diffusion models), if fast enough.
 
 ---
 
@@ -184,6 +200,40 @@ the Web-UI asks the providers which TTS models your key can actually use
 
 Pick per scene/budget in the Web-UI settings. A stored model name that is not a
 TTS model (e.g. an old `gemini-1.5-flash` setting) falls back to the cheap default.
+
+### 🆓 Free voice options (no or free-tier keys)
+
+| Engine (WebUI) | Cost | Key | Notes |
+|---|---|---|---|
+| **Lokal auf dem Handy** (Piper via sherpa-onnx) | free, offline | none | German voices Thorsten (m), Kerstin (f), Thorsten-emotional (8 moods, e.g. whispering/angry) and more. ~4× faster than real time on a Galaxy S22. |
+| **Edge-Stimmen** (`edge-tts`) | free | none | Microsoft neural voices (Conrad, Katja, Killian, Amala, …). Unofficial endpoint, so it can break without notice. |
+| **Azure Speech F0** | free tier (~500k chars/month) | Azure key + region | Same neural voices + extra German ones, supports moods (`[Name\|m\|wütend]`). |
+| Gemini TTS | free tier (limits vary) | Gemini key | see above |
+| ElevenLabs | 10k credits/month free | xi-api-key | best quality, smallest free tier |
+
+Install the local voices and edge-tts once (they go into `/root/rpg_save/tts/`, never into the repo):
+
+```bash
+sh /root/rpg/install_local_tts.sh                           # Thorsten (m) + Kerstin (f), ~150 MB
+sh /root/rpg/install_local_tts.sh thorsten_emotional-medium ramona-low   # more voices
+```
+
+Voices are assigned by gender just like with the cloud engines. With the emotional Thorsten voice,
+the style in the speaker tag (`flüsternd`, `wütend`, `müde`, …) picks the matching mood.
+
+### 🖼️ Scene pictures
+
+The GM can attach a picture to important scenes (`hud.py --image "<English description>"`).
+The WebUI generates it in the background and the HUD shows it as an image. Pick the engine in the WebUI:
+
+| Engine | Cost | Key | Notes |
+|---|---|---|---|
+| **Pollinations** | free | none (optional token) | about 1 picture / 45 s without a token, small watermark. The server waits and retries automatically. |
+| **Cloudflare Workers AI** (FLUX.1 schnell) | free daily allowance | account ID + API token | fast, no watermark |
+| **Gemini image** | uses your Gemini key | Gemini key | free tier not guaranteed |
+
+Pictures are cached in `/root/rpg_save/images/`, so each one is generated only once. A style text
+(default: cyberpunk / neon noir) is added to every prompt and can be changed in the WebUI.
 
 ### 💳 Subscription checkbox
 
