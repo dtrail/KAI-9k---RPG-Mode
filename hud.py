@@ -762,9 +762,11 @@ def creation_form():
         {"type": "select", "id": "cc_role", "label": "Rolle (bestimmt Start-Skills und Ausrüstung)",
          "options": role_opts, "selected": sel_role},
     ]})
-    sliders = [text(f"Attribute: je 2–8, zusammen {engine.STAT_POINTS} Punkte. Mehr oder weniger verteilt? "
-                    f"Kein Problem: Die Summe wird automatisch anteilig auf {engine.STAT_POINTS} ausgeglichen, "
-                    f"deine Schwerpunkte bleiben erhalten.", "caption")]
+    sliders = [text("Attribute", "title"),
+               alert(f"Jedes Attribut 2–8, zusammen {engine.STAT_POINTS} Punkte. Die Regler rechnen nicht mit: "
+                     f"Geht die Summe nicht auf, wird sie beim Erstellen automatisch anteilig auf "
+                     f"{engine.STAT_POINTS} angepasst. Deine Schwerpunkte bleiben erhalten "
+                     f"(alles auf 8 ergibt überall 6).", "Punkte", "info")]
     for k in engine.STAT_KEYS:
         sliders.append({"type": "slider", "id": "cc_" + k, "label": f"{k} · {STAT_LABELS[k]}",
                         "min": 2, "max": 8, "step": 1, "value": _num(val.get("cc_" + k, 6)) or 6})
