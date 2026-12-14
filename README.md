@@ -46,6 +46,18 @@ To get the full autonomous RPG experience, configure Kai's built-in features:
 - **Custom worlds:** use `templates/empty_world/` (`engine.py init empty_world`) or ask your Kai AI to generate a new world, rules and starting location.
 - Old saves without `"ruleset": "neon_ash_red"` keep working with the old 2d6 rules.
 
+### 🧑‍🎤 Character creation
+
+The GM shows a fixed form (`hud.py --create`): name, street name, gender, role, the 10 stats as sliders, and your look (for the portrait).
+`engine.py create` then builds the character: HP, humanity, luck, the role's skills, gear and cyberware.
+
+> **Good to know:** Kai's in-chat UI is static. Fields can't react to each other and nothing is calculated live,
+> so a slider can't stop you from going over the 60 stat points. Instead, **when you submit, the stats are scaled
+> to exactly 60 automatically** and your priorities are kept (all maxed → all 6). No extra step, and the GM just tells you what changed.
+
+> **Language:** narration follows the language you play in, but the HUD, forms and rulebook are currently German only.
+> Multi-language support is planned.
+
 ### 🗺️ Fog-of-war map
 
 The **🗺️ Karte** tab in the in-chat HUD shows a city map that reveals itself as you play:
