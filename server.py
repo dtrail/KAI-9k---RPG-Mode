@@ -717,9 +717,9 @@ def get_index():
     <h1>NEON ASH // TERMINAL v2.5</h1>
 
     <div class="tabs">
-        <div class="tab active" onclick="switchTab('hud')">HUD & Stats</div>
+        <div class="tab active" onclick="switchTab('hud', this)">HUD & Stats</div>
         
-        <div class="tab" onclick="switchTab('settings')">Settings</div>
+        <div class="tab" onclick="switchTab('settings', this)">Settings</div>
     </div>
 
     <!-- HUD TAB -->
@@ -802,10 +802,10 @@ def get_index():
     </div>
 
 <script>
-function switchTab(name) {
+function switchTab(name, el) {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-    event.currentTarget.classList.add('active');
+    if (el) el.classList.add('active');
     document.getElementById('tab-' + name).classList.add('active');
 }
 
@@ -918,6 +918,7 @@ async function playLatest() {
 
 
 let allCharacters = {};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
 async function loadCharacters() {
     try {
         let res = await fetch('/api/characters');
@@ -926,14 +927,18 @@ async function loadCharacters() {
         for (let [key, c] of Object.entries(allCharacters)) {
             let g = {'male':'♂ m','female':'♀ w','neutral':'⚧ d','unknown':'?'}[c.gender] || c.gender;
             html += '<div style="border:1px solid #1a2642; border-radius:4px; padding:6px; margin-bottom:4px;">'
-                  + '<b>' + (c.name||key) + '</b> [' + key + '] · ' + g
-                  + (c.style ? ' · <i>' + c.style + '</i>' : '')
-                  + '<br><span style="opacity:0.8">Gemini: ' + (c.resolved_gemini_voice||'-') + ' · ElevenLabs: ' + (c.resolved_elevenlabs_voice||'-')
-                  + ' · Pitch ×' + (c.pitch_factor||1) + ' · Speed ×' + (c.speed||1) + '</span>'
-                  + '<br><button class="secondary" style="font-size:0.7rem; padding:3px 8px;" onclick="resetCharVoice(\'' + key + '\')">🎲 Stimme neu würfeln (Gender bleibt)</button>'
+                  + '<b>' + esc(c.name||key) + '</b> [' + esc(key) + '] · ' + esc(g)
+                  + (c.style ? ' · <i>' + esc(c.style) + '</i>' : '')
+                  + '<br><span style="opacity:0.8">Gemini: ' + esc(c.resolved_gemini_voice||'-') + ' · ElevenLabs: ' + esc(c.resolved_elevenlabs_voice||'-')
+                  + ' · Pitch ×' + esc(c.pitch_factor||1) + ' · Speed ×' + esc(c.speed||1) + '</span>'
+                  + '<br><button class="secondary" data-reset-voice="' + esc(key) + '" style="font-size:0.7rem; padding:3px 8px;">🎲 Stimme neu würfeln (Gender bleibt)</button>'
                   + '</div>';
         }
-        document.getElementById('char-list').innerHTML = html || 'Noch keine Charaktere.';
+        let listEl = document.getElementById('char-list');
+        listEl.innerHTML = html || 'Noch keine Charaktere.';
+        listEl.querySelectorAll('[data-reset-voice]').forEach(function(btn){
+            btn.addEventListener('click', function(){ resetCharVoice(btn.getAttribute('data-reset-voice')); });
+        });
     } catch(e) { document.getElementById('char-list').innerText = 'Fehler: ' + e; }
 }
 async function saveCharacter() {
@@ -953,7 +958,6 @@ async function resetCharVoice(key) {
 }
 async function refreshVoices() {
     let st = document.getElementById('voice-status'); st.innerText = 'Lade Stimmen…';
-    // Persist current form keys first so the server sees the freshly typed key.
     await saveSettings(true);
     let res = await fetch('/api/voices/refresh', {method:'POST'});
     let data = await res.json().catch(()=>({}));
