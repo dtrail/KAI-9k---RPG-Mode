@@ -30,6 +30,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
@@ -436,6 +437,11 @@ def main(argv=None):
     p.add_argument("--check", action="store_true")
     a = p.parse_args(argv)
 
+    try:
+        guard_findings = guard.check()
+    except Exception as e:  # the guard must never break the HUD
+        guard_findings = [f"Guard-Fehler: {e}"]
+
     st = rpgpaths.load_json(rpgpaths.STATE_PATH)
     if not isinstance(st, dict):
         print(f"FEHLER: {rpgpaths.STATE_PATH} fehlt oder ist kein gültiges JSON. "
@@ -456,7 +462,12 @@ def main(argv=None):
     if narration:
         write_latest_scene(narration, view(st))
 
-    hud = build_hud(st, a.scene, actions, narration, [parse_alert(x) for x in a.alert], a.tab, a.interactive)
+    alerts = [parse_alert(x) for x in a.alert]
+    if guard_findings:
+        alerts.append(alert("Der Spielcode wurde während des Spiels verändert und automatisch "
+                            "wiederhergestellt: " + "; ".join(guard_findings),
+                            "Code-Schutz", "error"))
+    hud = build_hud(st, a.scene, actions, narration, alerts, a.tab, a.interactive)
     if a.check:
         print(f"OK: {len(json.dumps(hud))} Bytes, {len(hud['children'][-1]['tabs'])} Tabs, "
               f"WebUI {'online' if webui_running() else 'offline'}")

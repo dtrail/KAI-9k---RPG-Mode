@@ -252,6 +252,78 @@ class ServerTests(unittest.TestCase):
         self.assertIn("429", res.json()["detail"])
 
 
+class GuardTests(unittest.TestCase):
+    """Simulates a model in the Kai chat editing / committing in the runtime copy."""
+
+    def setUp(self):
+        # Local push/clone between repos is not possible in Kai's proot sandbox, so the
+        # runtime copy is built directly and its upstream ref is set by hand.
+        self.tmp = tempfile.mkdtemp(prefix="rpg_guard_")  # not under /root/projects: hooks do not run there
+        self.runtime = os.path.join(self.tmp, "rpg")
+        self.env = dict(os.environ, RPG_RUNTIME_DIR=self.runtime, RPG_SAVE_DIR=os.path.join(self.tmp, "save"),
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.createObject", GIT_CONFIG_VALUE_0="rename")
+        self.git = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd or self.runtime,
+                                                        capture_output=True, text=True, env=self.env)
+        os.makedirs(self.runtime)
+        for name in ("guard.py", "rpgpaths.py"):
+            shutil.copy(os.path.join(ROOT, name), self.runtime)
+        with open(os.path.join(self.runtime, "hud.py"), "w") as f:
+            f.write("print('original')\n")
+        with open(os.path.join(self.runtime, ".gitignore"), "w") as f:
+            f.write("__pycache__/\n")
+        for args in (("init", "-q", "-b", "master"), ("add", "-A"), ("commit", "-qm", "init"),
+                     ("remote", "add", "origin", "https://example.invalid/rpg.git"),
+                     ("update-ref", "refs/remotes/origin/master", "HEAD"),
+                     ("config", "branch.master.remote", "origin"),
+                     ("config", "branch.master.merge", "refs/heads/master")):
+            res = self.git(*args)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_guard(self, *args):
+        return subprocess.run([sys.executable, os.path.join(self.runtime, "guard.py"), *args],
+                              capture_output=True, text=True, env=self.env).stdout
+
+    def test_edits_new_files_and_commits_are_reverted_and_archived(self):
+        self.run_guard()  # installs hooks
+        with open(os.path.join(self.runtime, "hud.py"), "w") as f:
+            f.write("print('broken by a model')\n")
+        with open(os.path.join(self.runtime, "hack.py"), "w") as f:
+            f.write("x = 1\n")
+        out = self.run_guard()
+        self.assertIn("repariert", out)
+        with open(os.path.join(self.runtime, "hud.py")) as f:
+            self.assertEqual(f.read(), "print('original')\n")
+        self.assertFalse(os.path.exists(os.path.join(self.runtime, "hack.py")))
+        guard_dir = os.path.join(self.env["RPG_SAVE_DIR"], "guard")
+        evidence = [d for d in os.listdir(guard_dir) if d != "guard.log"]
+        diff = open(os.path.join(guard_dir, evidence[0], "changes.diff")).read()
+        self.assertIn("broken by a model", diff)
+        self.assertTrue(os.path.exists(os.path.join(guard_dir, evidence[0], "untracked", "hack.py")))
+
+    def test_commit_is_blocked_by_hook_and_forced_commit_is_reset(self):
+        self.run_guard()
+        with open(os.path.join(self.runtime, "hud.py"), "w") as f:
+            f.write("print('x')\n")
+        self.git("add", "-A", cwd=self.runtime)
+        blocked = self.git("commit", "-qm", "model commit", cwd=self.runtime)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("BLOCKIERT", blocked.stderr)
+        self.git("commit", "-qm", "forced", "--no-verify", cwd=self.runtime)  # a model working around it
+        self.assertIn("lokale(r) Commit", self.run_guard())
+        with open(os.path.join(self.runtime, "hud.py")) as f:
+            self.assertEqual(f.read(), "print('original')\n")
+
+    def test_dev_copy_is_never_touched(self):
+        env = dict(self.env, RPG_RUNTIME_DIR="/nonexistent")
+        out = subprocess.run([sys.executable, os.path.join(self.runtime, "guard.py")],
+                             capture_output=True, text=True, env=env).stdout
+        self.assertIn("inaktiv", out)
+
+
 def tearDownModule():
     shutil.rmtree(SAVE, ignore_errors=True)
 

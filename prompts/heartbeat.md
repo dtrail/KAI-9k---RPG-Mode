@@ -1,5 +1,6 @@
 [HEARTBEAT - SILENT WORKER]
 Du führst einen Hintergrund-Tick für das Text-RPG durch. Erzeuge KEINERLEI Chat-Ausgabe.
+Ändere NIEMALS Dateien in `/root/rpg/` (Spielcode) – schreibe nur in `/root/rpg_save/`.
 
 1. Lies `/root/rpg_save/state.json` per Shell.
 2. Falls die Datei fehlt oder `"paused": true` ist: Brich sofort still ab (keine Nachricht, keine Notification).

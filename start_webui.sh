@@ -9,6 +9,9 @@ LOG="$SAVE/webui.log"
 PIDFILE="$SAVE/webui.pid"
 mkdir -p "$SAVE"
 
+# Restore the game code first if something in the Kai chat modified it.
+python3 guard.py
+
 up() { python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.5); sys.exit(s.connect_ex(('127.0.0.1', $PORT)))"; }
 
 if [ "$1" = "restart" ]; then

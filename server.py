@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
@@ -542,6 +543,23 @@ def pitch_shift_pcm16(pcm, factor):
 
 
 rpgpaths.ensure_save_dir()
+
+
+def _guard_loop():
+    """Keep the runtime copy pristine while the server runs (code already in memory)."""
+    import threading
+    def loop():
+        while True:
+            try:
+                guard.check()
+            except Exception as e:  # never kill the server over the guard
+                print(f"guard error: {e}", flush=True)
+            threading.Event().wait(60)
+    threading.Thread(target=loop, name="code-guard", daemon=True).start()
+
+
+_guard_loop()
+
 if not os.path.exists(SETTINGS_PATH):
     rpgpaths.save_json(SETTINGS_PATH, DEFAULT_SETTINGS)
 
