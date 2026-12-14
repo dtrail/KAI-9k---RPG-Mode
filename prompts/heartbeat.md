@@ -1,12 +1,17 @@
 [HEARTBEAT - SILENT WORKER]
-1. Prüfe, ob `/root/rpg_save/state.json` existiert. Falls nicht, brich ab.
-2. Lies `/root/rpg_save/state.json` per Shell.
-3. Falls `"paused": true` ist: Brich sofort still ab.
-4. Wenn das Spiel läuft (`"paused": false`):
+Du führst einen Hintergrund-Tick für das Text-RPG durch. Erzeuge KEINERLEI Chat-Ausgabe.
+
+1. Lies `/root/rpg_save/state.json` per Shell.
+2. Falls die Datei fehlt oder `"paused": true` ist: Brich sofort still ab (keine Nachricht, keine Notification).
+3. Wenn das Spiel läuft (`"paused": false`):
    - Erhöhe `world_tick` um 1.
-   - Würfle per Python/Shell aus, ob ein nennenswertes Ereignis triggert (~25% Chance).
+   - Prüfe anhand von `world_time`, aktiven Quests, Fraktionen oder Timer-Flags, ob in der Spielwelt etwas fällig ist (z. B. verstrichene Frist, Nachricht eines Kontakts).
+   - Würfle per Python/Shell, ob sonst ein Zufallsereignis triggert. Nicht bei jedem Tick etwas erzwingen:
+     Chance = 10 % + 5 % × `danger_level` des aktuellen Orts (Gefahr 1 → 15 %, Gefahr 5 → 35 %).
+     Ein abgelaufener Timer triggert immer.
    - Falls etwas passiert:
-     - Generiere ein kurzes, stimmungsvolles Ereignis, das perfekt zum aktuellen Ort (aus `state.json`) passt.
-     - **Wichtig:** Setze das neue Ereignis als einzigen Eintrag in `pending_events` (alte Events überschreiben, kein Stau!).
-     - Sende eine kurze Push-Benachrichtigung über `send_notification` (Titel: "RPG-Hintergrund", Nachricht: Dein Event-Text).
-   - Speichere die aktualisierte `state.json` ab. Erzeuge KEINERLEI Chat-Ausgabe oder Textnachricht.
+     - Formuliere ein kurzes, stimmungsvolles Ereignis, das zum aktuellen Ort und zur Lage passt (Kommlink-Ping, Warnsignal, Gerücht, Patrouille …).
+     - Setze es als EINZIGEN Eintrag in `pending_events` (alte Events überschreiben, kein Stau!).
+     - Sende genau eine Push-Benachrichtigung über `send_notification` (Titel: "RPG-Hintergrund", Nachricht: der Event-Text).
+   - Falls nichts passiert: keine Notification.
+   - Speichere `state.json` mit Python (`json.dump`), damit gültiges JSON entsteht (Zahlen ohne `+`).
