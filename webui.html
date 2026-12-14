@@ -130,6 +130,8 @@
             <label>{{w_poll_token}}</label>
             <input type="password" id="poll-token" autocomplete="off" placeholder="optional" style="width:100%"><br><br>
             <button onclick="saveSettings()" style="background:#00bfa5;color:#000;border:none;padding:8px 16px;border-radius:4px;font-weight:bold;margin-bottom:10px;">{{w_save}}</button>
+            <button onclick="restartWebui()" class="secondary" style="margin-bottom:10px;">{{w_restart}}</button>
+            <span id="restart-status" style="font-size:0.8rem;"></span>
 
             <h3 style="margin-top:15px;">{{w_voices_title}}</h3>
             <div id="char-list" style="font-size:0.8rem; margin-bottom:8px;">{{w_loading_chars}}</div>
@@ -419,6 +421,19 @@ async function refreshVoices() {
 
 loadData();
 loadCharacters();
+</script>
+<script>
+async function restartWebui() {
+    const st = document.getElementById('restart-status');
+    st.textContent = T.w_restarting;
+    try { await fetch('/api/restart', {method: 'POST'}); } catch (e) {}
+    await new Promise(r => setTimeout(r, 2500));
+    for (let i = 0; i < 30; i++) {
+        try { const r = await fetch('/api/latest_scene', {cache: 'no-store'}); if (r.status < 500) { location.reload(); return; } } catch (e) {}
+        await new Promise(r => setTimeout(r, 1000));
+    }
+    st.textContent = T.w_restart_failed;
+}
 </script>
 </body>
 </html>

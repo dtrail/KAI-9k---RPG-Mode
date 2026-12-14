@@ -647,6 +647,7 @@ def tab_audio():
             {"type": "button", "label": t("open_webui"), "variant": "filled",
              "action": {"type": "open_url", "url": rpgpaths.WEBUI_URL}},
             button(t("start_webui"), "start_webui", "outlined", enabled=not running),
+            button(t("restart_webui"), "restart_webui", "outlined", enabled=running),
         ]},
         text(t("webui_hint"), "caption"),
         {"type": "divider"},
@@ -672,7 +673,7 @@ def scene_warning(narration):
                    "before calling hud.py.")
     if msg:
         print("GM WARNING: " + msg, file=sys.stderr)
-    return msg
+    return msg and ("stale" if "same as last turn" in msg else "missing")
 
 
 def write_latest_scene(narration, v):
@@ -768,9 +769,10 @@ def main(argv=None):
         if a.narration_file:
             with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
                 narration = f.read()
-        if not a.check:
-            scene_warning(narration)
-        if narration:
+        problem = None if a.check else scene_warning(narration)
+        if problem:  # visible too: the GM sees it in the output, the player knows why nothing is voiced
+            alerts.append(alert(t("scene_stale") if problem == "stale" else t("scene_missing"), t("scene"), "warning"))
+        if narration and problem != "stale":  # never re-send an old scene to the WebUI (it would be voiced again)
             write_latest_scene(narration, view(st))
     except Exception as e:  # missing scene file etc.: show it, keep the HUD
         alerts.append(alert(t("scene_error", err=f"{type(e).__name__}: {e}"), t("scene"), "warning"))

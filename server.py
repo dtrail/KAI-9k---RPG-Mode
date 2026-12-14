@@ -1113,6 +1113,16 @@ def api_reset_character_voices(data: dict):
     return {"success": True, "character": chars[key]}
 
 
+@app.post("/api/restart")
+def api_restart():
+    """Restart the WebUI (new code after an update). The script runs detached, so it survives this process."""
+    import subprocess
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_webui.sh")
+    subprocess.Popen(["sh", "-c", f"sleep 1; sh '{script}' restart"], start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    return {"success": True}
+
+
 @app.post("/api/tts_scene")
 def api_tts_scene(req: TTSSceneRequest):
     """Narrate latest_scene.json. Every [Tag]: block switches the speaker;

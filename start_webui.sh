@@ -18,12 +18,12 @@ if [ "$1" = "restart" ]; then
     [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
     sleep 1
 elif up; then
-    echo "WebUI läuft bereits: http://127.0.0.1:$PORT/"
+    echo "WebUI already running: http://127.0.0.1:$PORT/"
     exit 0
 fi
 
 if ! python3 -c "import fastapi, uvicorn" 2>/dev/null; then
-    echo "Fehlende Pakete. Installieren mit: pip install -r requirements.txt  (oder apk/apt: py3-fastapi py3-uvicorn)"
+    echo "Missing packages. Install with: pip install -r requirements.txt  (or apk/apt: py3-fastapi py3-uvicorn)"
     exit 1
 fi
 
@@ -31,9 +31,9 @@ nohup python3 -m uvicorn server:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1
 echo $! >"$PIDFILE"
 i=0
 while [ $i -lt 20 ]; do
-    if up; then echo "WebUI gestartet: http://127.0.0.1:$PORT/"; exit 0; fi
+    if up; then echo "WebUI started: http://127.0.0.1:$PORT/"; exit 0; fi
     sleep 0.5; i=$((i + 1))
 done
-echo "WebUI startet nicht – siehe $LOG:"
+echo "WebUI does not start, see $LOG:"
 tail -n 20 "$LOG"
 exit 1

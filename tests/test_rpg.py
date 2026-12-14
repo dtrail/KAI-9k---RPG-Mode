@@ -1138,8 +1138,11 @@ class NormalChatVnTests(unittest.TestCase):
         _, err = self.run_hud("--scene", "x")
         self.assertIn("GM WARNING: no scene text", err)
         self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
-        _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
+        first = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"]
+        out, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
         self.assertIn("same as last turn", err)
+        self.assertIn("last turn's scene again", out)  # visible alert
+        self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], first)  # not re-sent to the WebUI
         _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: Two.")
         self.assertEqual(err, "")
 

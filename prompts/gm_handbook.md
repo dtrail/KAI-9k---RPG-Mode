@@ -65,4 +65,5 @@ Every button reports as `Responded with: action: <event>, …more values`. `acti
 - `use_item` (data `item`) → effect by `rules.md`, update `state.json`.
 - `upgrade_skill` (data `skill`) → `engine.py upgrade "<skill>"`.
 - `start_webui` → `bash /root/rpg/start_webui.sh`, create the HUD again with `--tab settings`.
+- `restart_webui` → `bash /root/rpg/start_webui.sh restart`, create the HUD again with `--tab settings`.
 - Other events are the actions you gave in `--actions`.
