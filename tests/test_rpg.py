@@ -927,13 +927,26 @@ class CharacterCreationTests(unittest.TestCase):
         self.assertEqual(p["look"], "young woman, neon green braids, scar")  # commas inside the value survive
         self.assertEqual(hud.load_visuals()["characters"]["vex"]["look"], p["look"])
 
-    def test_invalid_sum_keeps_draft_for_form(self):
-        out = self.run_engine("create", self.FORM.format(body=6))
-        self.assertIn("62 statt 60", out)
+    def test_wrong_sum_is_balanced_without_asking(self):
+        out = self.run_engine("create", self.FORM.format(body=8))  # sum 64
+        self.assertIn("ERSTELLT", out)
+        self.assertIn("ausgeglichen", out)
+        stats = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["stats"]
+        self.assertEqual(sum(stats.values()), 60)
+        self.assertTrue(all(2 <= v <= 8 for v in stats.values()))
+        self.assertGreaterEqual(stats["INT"], stats["COOL"])  # priorities kept
+
+    def test_all_sliders_maxed(self):
+        import engine
+        self.assertEqual(set(engine.balance_stats({k: 8 for k in engine.STAT_KEYS}).values()), {6})
+
+    def test_missing_name_keeps_draft_for_form(self):
+        out = self.run_engine("create", self.FORM.format(body=4).replace("cc_name: Vex", "cc_name: "))
+        self.assertIn("Name fehlt", out)
         self.assertFalse(rpgpaths.load_json(rpgpaths.STATE_PATH)["character_created"])
         form = json.dumps(hud.creation_form(), ensure_ascii=False)
-        self.assertIn("62 statt 60", form)
-        self.assertIn('"value": "Vex"', form)
+        self.assertIn("Name fehlt", form)
+        self.assertIn('"value": "Glitch"', form)
 
     def test_buttons_carry_their_event_name(self):
         b = hud.button("Reisen", "travel", data={"to": "markt"})

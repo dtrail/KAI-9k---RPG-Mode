@@ -493,6 +493,40 @@ def parse_form(raw):
     return out
 
 
+def balance_stats(stats, total=STAT_POINTS, lo=2, hi=8):
+    """Sliders can't limit each other in Kai, so the sum is fixed here: the points above the
+    minimum are scaled to fit, keeping the player's priorities (all maxed -> all 6)."""
+    keys = list(stats)
+    pool = total - lo * len(keys)
+    want = {k: max(0, min(hi, stats[k]) - lo) for k in keys}
+    cap = hi - lo
+    if sum(want.values()) == 0:
+        want = {k: 1 for k in keys}
+    share, fixed = {}, {}
+    free = dict(want)
+    left = pool
+    while free:  # water-filling: scale, pin stats that hit the cap, repeat with the rest
+        scale = left / sum(free.values()) if sum(free.values()) else 0
+        over = [k for k in free if free[k] * scale >= cap]
+        if not over:
+            share.update({k: free[k] * scale for k in free})
+            break
+        for k in over:
+            fixed[k] = cap
+            left -= cap
+            free.pop(k)
+    share.update(fixed)
+    base = {k: int(share.get(k, 0)) for k in keys}
+    rest = pool - sum(base.values())
+    for k in sorted(keys, key=lambda k: (share.get(k, 0) - base[k], want[k]), reverse=True):
+        if rest <= 0:
+            break
+        if base[k] < cap:
+            base[k] += 1
+            rest -= 1
+    return {k: lo + base[k] for k in keys}
+
+
 def validate_form(f):
     errors = []
     name = f.get("cc_name", "").strip()
@@ -509,10 +543,6 @@ def validate_form(f):
         if not 2 <= v <= 8:
             errors.append(f"{k} muss zwischen 2 und 8 liegen (ist {v}).")
         stats[k] = v
-    total = sum(stats.values())
-    if total != STAT_POINTS:
-        errors.append(f"Attribute ergeben {total} statt {STAT_POINTS} Punkte "
-                      f"({'noch ' + str(STAT_POINTS - total) + ' verteilen' if total < STAT_POINTS else str(total - STAT_POINTS) + ' zu viel'}).")
     return errors, name, role, stats
 
 
@@ -526,6 +556,9 @@ def create_character(raw):
         print(f"GM: Formular mit den Werten erneut zeigen: python3 {rpgpaths.RPG_ROOT}/hud.py --create")
         return
     pack = load_roles()[role]
+    chosen = dict(stats)
+    stats = balance_stats(stats)
+    changed = [f"{k} {chosen[k]}→{stats[k]}" for k in STAT_KEYS if chosen[k] != stats[k]]
     gender = GENDERS[form["cc_gender"].strip().lower()]
     max_hp = 10 + 5 * math.ceil((stats["BODY"] + stats["WILL"]) / 2)
     cyber = [{"name": n, "humanity_cost": c, "effect": e} for n, c, e in pack.get("cyberware", [])]
@@ -578,6 +611,9 @@ def create_character(raw):
           f"{len(p['skills'])} Skills, Ausrüstung: {', '.join(x['name'] for x in inventory) or '–'}"
           f"{', Fahrzeug: ' + ', '.join(vehicles) if vehicles else ''}. "
           f"Spiel läuft (paused=false). GM: jetzt die erste Szene am Startort erzählen.")
+    if changed:
+        print(f"Attribute automatisch anteilig auf {STAT_POINTS} Punkte ausgeglichen (Summe war "
+              f"{sum(chosen.values())}): {', '.join(changed)}. Dem Spieler kurz mitteilen, nicht neu fragen.")
 
 
 # --------------------------------------------------------------------------
