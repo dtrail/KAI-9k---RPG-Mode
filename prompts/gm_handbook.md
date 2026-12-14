@@ -28,6 +28,15 @@ The game runs only in Kai's normal chat; Kai's interactive mode is NOT supported
    - `CREATED: …` → character, HP, skills, gear and portrait are done. Now the first scene at the starting place.
    - `NOT CREATED: …` → repeat step 1; the form shows the error and the values entered so far.
 
+## First scene and pacing
+- The first scene after `CREATED` is a calm welcome, not action: the player arrives in the world.
+  Show who they are (name, handle) and the starting place with all senses (look, smell, sound),
+  then ONE quiet hook (a message from a fixer, a knock, a rumour). No fight, chase or danger in it.
+  Offer actions like reading the message, looking around, checking the gear, heading out.
+- Raise the tension step by step over the first turns. Danger comes from the player's choices,
+  travel events or `pending_events`, not out of nowhere in the opening.
+- Every scene: give the player time to react. One complication per turn, never two at once.
+
 ## Tools (never roll or calculate yourself)
 - Check: `python3 /root/rpg/engine.py check "<Skill>" <DV> [Mod]` – stat + skill + 1d10, crit/fumble, wound penalty. Stat only: `check REF 13`. Opponent / free roll: `engine.py roll <Mod> [DV]`.
 - Damage to the player: `engine.py damage 3d6 [head]` (armor, ablation, wounds, critical injury). At 0 HP `engine.py deathsave` every round.

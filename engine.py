@@ -669,7 +669,7 @@ def create_character(raw):
           f"{len(p['skills'])} skills, gear: {', '.join(x['name'] for x in inventory) or '–'}"
           f"{', vehicle: ' + ', '.join(vehicles) if vehicles else ''}. "
           f"Game running (paused=false). GM: now narrate the first scene at the starting place "
-          f"in {i18n.name(lang)}.")
+          f"in {i18n.name(lang)}: a calm opening (handbook 'First scene'), no fight, chase or danger yet.")
     if changed:
         print(f"Stats were scaled to {STAT_POINTS} points automatically (sum was {sum(chosen.values())}): "
               f"{', '.join(changed)}. Tell the player briefly, don't ask again.")
