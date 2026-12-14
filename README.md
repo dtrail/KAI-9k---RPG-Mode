@@ -57,20 +57,14 @@ The GM first shows a language picker (English, Deutsch, or type any other langua
 > so a slider can't stop you from going over the 60 stat points. Instead, **when you submit, the stats are scaled
 > to exactly 60 automatically** and your priorities are kept (all maxed → all 6). No extra step, and the GM just tells you what changed.
 
-### 💬 Interactive mode or normal chat?
+### 💬 Play in Kai's normal chat
 
-Both work; the GM adds `--interactive` when Kai runs in interactive mode.
+The game is built for Kai's **normal chat**. Every turn the GM answers with one HUD block, and the whole scene is inside it as a
+visual novel: narrator text, dialogue cards with names and portraits, the place picture on top, then the actions.
+What you read is exactly what the WebUI voices, and earlier turns stay in the chat to read back.
 
-| | Interactive mode | Normal chat |
-|---|---|---|
-| Looks | Visual-novel view: portraits left/right, dialogue cards with names, place picture on top | Scene text, HUD below |
-| Pictures | shown at their best | shown, but smaller in the HUD |
-| History | only the current screen | every turn stays to read back |
-| Model needs to | answer with exactly one valid kai-ui block | write text + copy the HUD block |
-| Best for | playing, especially with pictures | weaker models, reading back, finding problems |
-
-**Recommendation:** play in interactive mode with a reliable model (Gemini 3.5 Flash Lite worked best in tests). Switch to the normal chat
-when the view breaks or you want to read earlier turns. The game shows this tip once after character creation and in the ⚙️ Settings tab.
+Kai's **interactive mode is not supported**: Kai's own prompt there pushes the model to build its own UI, which in tests replaced
+the HUD with a few buttons and no free-action field.
 
 ### 🌐 Languages
 
@@ -279,7 +273,7 @@ Pictures are **optional**: switch them on in the WebUI ("Bilder aktivieren") and
   The GM describes a new character once (`hud.py ... --look "Mira=young woman, silver undercut, red jacket"`).
 - **Backdrops:** every place gets a backdrop (scenery only) the first time you are there, also painted once
   (`--place-look "..."`, otherwise the map entry is used).
-- **Visual-novel view** (Kai's interactive mode, `hud.py --interactive`): the whole turn is shown and you scroll.
+- **Visual-novel view** (in every HUD): the whole turn is shown and you scroll.
   - The backdrop is at the top.
   - Narration is plain text.
   - Every spoken line is a card with the speaker's round portrait and name. The player is on the right, and NPCs alternate left and right.
@@ -343,7 +337,7 @@ HUD came out incomplete. Now the GM just pastes the script output:
 
 ```bash
 python3 /root/rpg/hud.py --scene "Mira wartet." --narration-file /tmp/scene.txt \
-  --actions '[{"label":"Chip nehmen","event":"take_chip"}]' [--interactive] [--tab inventar]
+  --actions '[{"label":"Take the chip","event":"take_chip"}]' [--tab inventory]
 ```
 
 - Tabs: ⚡ Aktion · 🧬 Charakter · 🎒 Inventar · 📜 Quests · 🗺️ Karte · ⚙️ Settings (open/start the WebUI)
@@ -353,8 +347,8 @@ python3 /root/rpg/hud.py --scene "Mira wartet." --narration-file /tmp/scene.txt 
 - `--narration-file` normalises the speaker tags (`scene_tags.py`: missing
   `[Narrator]` added, narrator reset after quoted NPC lines, `[Erzähler]`/`[GM]`
   → `[Narrator]`) and writes `/root/rpg_save/latest_scene.json` for the WebUI.
-- `--interactive` also renders the narration inside the HUD for Kai's interactive
-  mode, where only kai-ui is visible.
+- The narration is always rendered inside the HUD (visual novel). If the scene text is missing or
+  the same as last turn, `hud.py` prints a `GM WARNING` on stderr so the model fixes it.
 - Offline tests: `python3 -m unittest discover -s tests`.
 
 Note: the map intentionally lives **only** in the in-chat `kai-ui` HUD

@@ -100,9 +100,6 @@
   "language_line": "🌐 Game language: {name}",
   "change_language": "Switch the game language:",
 
-  "mode_tip_title": "Tip: Kai's interactive mode",
-  "mode_tip": "Pictures and the visual-novel view (portraits, dialogue cards) look best in Kai's interactive mode. The normal chat keeps every turn to read back and is better for finding problems.",
-  "mode_tip_short": "💡 Tip: play in Kai's interactive mode for pictures and the visual-novel view; use the normal chat to read back earlier turns or find problems.",
   "bg_event": "Background event",
   "save_guard": "Save guard",
   "save_check_failed": "Save check failed: {err}",

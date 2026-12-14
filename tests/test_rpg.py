@@ -882,7 +882,7 @@ class PromptLimitTests(unittest.TestCase):
             book = f.read()
         for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create", "engine.py create", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
                      "check", "damage", "deathsave", "heal", "luck", "humanity", "ip <", "upgrade", "discover",
-                     "--look", "--place-look", "--interactive", "--tab"):
+                     "--look", "--place-look", "GM WARNING", "--tab"):
             self.assertIn(word, book)
 
 
@@ -1111,31 +1111,36 @@ class LanguageTests(unittest.TestCase):
                          [n["id"] for n in red_state("de")["map"]["nodes"]])
 
 
-class ModeTipTests(unittest.TestCase):
+class NormalChatVnTests(unittest.TestCase):
+    """The scene always lives inside the HUD; missing/stale scene text is reported to the GM."""
+
     def setUp(self):
-        for f in (hud.MODE_TIP_MARK, rpgpaths.LATEST_SCENE_PATH):
-            if os.path.exists(f):
-                os.remove(f)
-
-    def hud_json(self, *args):
-        with mock.patch("sys.stdout", io.StringIO()) as o:
-            hud.main(["--scene", "x", *args])
-        return o.getvalue()
-
-    def test_tip_once_after_creation_and_in_settings(self):
-        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("en") | {"character_created": False})
-        self.assertNotIn("interactive mode", self.hud_json().split("Settings")[0])  # no character yet
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("en") | {"character_created": True})
-        self.hud_json("--check")  # a check never uses up the hint
-        first = self.hud_json()
-        self.assertIn("Tip: Kai's interactive mode", first)
-        self.assertNotIn("Tip: Kai's interactive mode", self.hud_json())
-        self.assertIn("💡 Tip", self.hud_json())  # always in the settings tab
+        if os.path.exists(rpgpaths.LATEST_SCENE_PATH):
+            os.remove(rpgpaths.LATEST_SCENE_PATH)
 
-    def test_no_tip_when_already_interactive(self):
-        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("de") | {"character_created": True})
-        self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json("--interactive"))
-        self.assertNotIn("Tipp: Interaktiver Modus", self.hud_json())
+    def run_hud(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            hud.main(list(args))
+        return out.getvalue(), err.getvalue()
+
+    def test_scene_rendered_in_normal_mode(self):
+        out, err = self.run_hud("--scene", "x", "--narration", '[Narrator]: Rain.\n[Mira|f|calm]: "Late."')
+        ui = json.loads(out.split("\n")[1])
+        action = ui["children"][-1]["tabs"][0]["children"]
+        self.assertEqual(action[0], {"type": "text", "value": "Rain.", "style": "body"})
+        self.assertEqual(action[1]["children"][1]["source"], "Mira")
+        self.assertEqual(err, "")
+
+    def test_missing_and_stale_scene_warn_the_gm(self):
+        _, err = self.run_hud("--scene", "x")
+        self.assertIn("GM WARNING: no scene text", err)
+        self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
+        _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
+        self.assertIn("same as last turn", err)
+        _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: Two.")
+        self.assertEqual(err, "")
 
 
 class GuttedSaveTests(unittest.TestCase):

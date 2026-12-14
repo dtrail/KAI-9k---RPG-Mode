@@ -47,7 +47,8 @@ Read this file once at the start of every session. The soul only holds the core.
 - `--scene "<1 sentence focus>"` · `--narration-file /tmp/scene.txt` · `--actions '[{"label":"Flee","event":"flee"}]'` (2–4 concrete actions, labels in the game language)
 - `--alert "Title|Text|success"` (info/success/warning/error), e.g. for check results
 - `--tab action|character|inventory|quests|map|settings` opens a tab
-- `--interactive` in Kai's interactive mode (then answer ONLY with the kai-ui block)
+- The scene from `--narration-file` is shown inside the HUD (narrator text, dialogue cards with portraits). Your answer is ONLY the kai-ui block.
+- `GM WARNING: no scene text` / `same as last turn` → write this turn's scene to `/tmp/scene.txt`, run `hud.py` again.
 - Pictures (only if switched on in the WebUI; painted once and reused):
   `--look "Name=<look in English>"` for every NEW character, `--place-look "<backdrop in English, no people>"` on the first visit of a place.
 

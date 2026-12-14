@@ -7,12 +7,14 @@ Usage (the GM copies stdout verbatim into its answer):
     python3 /root/rpg/hud.py --scene "Ein-Satz-Fokus" \
         --actions '[{"label":"Fliehen","event":"flee"},{"label":"Hacken (TEC)","event":"hack"}]' \
         [--narration-file /tmp/scene.txt | --narration "[Narrator]: ..."] \
-        [--alert "Titel|Text|info"] [--tab inventar] [--interactive]
+        [--alert "Titel|Text|info"] [--tab inventar]
 
 --narration / --narration-file  tagged scene text; normalised and stored in
                                 latest_scene.json for the TTS WebUI.
---interactive                   also render the narration inside the HUD
-                                (Kai interactive mode shows only kai-ui).
+                                The scene is always rendered inside the HUD as a
+                                visual novel (narrator text, dialogue cards with
+                                portraits): the GM answers with the HUD block only.
+--interactive                   accepted for old prompts, no effect.
 --alert                         extra alert, "title|message|severity"
                                 (severity: info, success, warning, error). Repeatable.
 --tab                           tab to open: action, character, inventory,
@@ -204,19 +206,6 @@ def webui_running():
 
 
 VISUALS_PATH = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
-MODE_TIP_MARK = os.path.join(rpgpaths.SAVE_DIR, ".mode_tip_shown")
-
-
-def mode_tip(st, interactive):
-    """One-time hint about Kai's interactive mode on the first HUD of a game (not in interactive mode)."""
-    if os.path.exists(MODE_TIP_MARK) or not st.get("character_created"):
-        return None
-    try:
-        with open(MODE_TIP_MARK, "w") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M"))
-    except OSError:
-        return None
-    return None if interactive else alert(t("mode_tip"), t("mode_tip_title"), "info")
 GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "woman", "female": "woman",
                 "frau": "woman", "d": "androgynous person", "n": "androgynous person"}
 
@@ -401,10 +390,10 @@ def tab_action(v, scene, actions, narration, interactive, image=None, urls=None)
         ch.append({"type": "image", "url": backdrop, "alt": v["location"] or t("place"), "aspectRatio": 1.5})
     if image:
         ch.append(image)
-    if interactive and narration:
+    if narration:
         ch.extend(vn_blocks(narration, v, urls))
     if scene:
-        ch.append(text(scene, "body", bold=bool(interactive and narration)))
+        ch.append(text(scene, "body", bold=bool(narration)))
     row = []
     for i, a in enumerate(actions):
         label = a.get("label") or a.get("event") or "?"
@@ -630,7 +619,6 @@ def tab_audio():
             button(t("start_webui"), "start_webui", "outlined", enabled=not running),
         ]},
         text(t("webui_hint"), "caption"),
-        text(t("mode_tip_short"), "caption"),
         {"type": "divider"},
         text(t("language_line", name=i18n.name(lang)), "body"),
         text(t("change_language"), "caption"),
@@ -640,6 +628,23 @@ def tab_audio():
 
 
 # --------------------------------------------------------------------------
+def scene_warning(narration):
+    """Tell the GM (stderr, the player never sees it) when the scene text is missing or stale:
+    then the HUD shows no story and the WebUI can't voice the turn."""
+    msg = None
+    if not (narration or "").strip():
+        msg = ("no scene text. Write this turn's scene with speaker tags to /tmp/scene.txt and pass "
+               "--narration-file /tmp/scene.txt, otherwise the player sees no story and nothing is voiced.")
+    else:
+        last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
+        if last.get("text") and scene_tags.normalize_scene(narration) == last["text"]:
+            msg = ("the scene text is the same as last turn. Overwrite /tmp/scene.txt with THIS turn's scene "
+                   "before calling hud.py.")
+    if msg:
+        print("GM WARNING: " + msg, file=sys.stderr)
+    return msg
+
+
 def write_latest_scene(narration, v):
     tagged = scene_tags.normalize_scene(narration)
     if not tagged:
@@ -733,6 +738,8 @@ def main(argv=None):
         if a.narration_file:
             with (sys.stdin if a.narration_file == "-" else open(a.narration_file, encoding="utf-8")) as f:
                 narration = f.read()
+        if not a.check:
+            scene_warning(narration)
         if narration:
             write_latest_scene(narration, view(st))
     except Exception as e:  # missing scene file etc.: show it, keep the HUD
@@ -749,15 +756,8 @@ def main(argv=None):
             image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
     except Exception as e:  # pictures are optional: never let them break the HUD
         image_err = t("img_skipped", detail=f"{type(e).__name__}: {e}")
-    if image_err and (a.image.strip() or a.interactive):
+    if image_err and (a.image.strip() or narration):
         alerts.append(alert(image_err, t("pictures"), "info"))
-    if not a.check:
-        try:
-            tip = mode_tip(st, a.interactive)
-            if tip:
-                alerts.append(tip)
-        except Exception:  # a hint must never break the HUD
-            pass
     if guard_findings:
         alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
     try:
