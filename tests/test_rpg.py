@@ -666,6 +666,12 @@ class ImageLibraryTests(unittest.TestCase):
         self.assertEqual(u1, u2)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1:], (512, 512))
+        # new game: same subject, new picture -> new URL, so Kai's image cache can't show the old one
+        shutil.rmtree(self.providers.IMAGE_DIR, ignore_errors=True)
+        with mock.patch("time.strftime", return_value="2099-01-01T00:00:00"):
+            u3 = self.client.post("/api/visuals", json={"items": items}).json()["urls"]["char:mira"]
+        self.assertNotEqual(u1, u3)
+        self.assertEqual(u1.split("?")[0], u3.split("?")[0])
         self.assertIn("portrait", calls[0][0])
 
     def test_switch_off(self):
@@ -1164,6 +1170,15 @@ class PlayerPortraitTests(unittest.TestCase):
         tab = h["children"][-1]["tabs"][1]["children"]
         self.assertEqual(tab[0]["children"][0]["imageUrl"], "http://x/kade.png")
         self.assertEqual(tab[0]["children"][1]["children"][0]["value"], "Kade")
+
+
+class MapVersionTests(unittest.TestCase):
+    def test_map_url_changes_with_names_and_language(self):
+        import mapview
+        en, de = red_state("en"), red_state("de")
+        for st in (en, de):
+            st["character_created"] = True
+        self.assertNotEqual(mapview.version(en), mapview.version(de))  # Kai must not show the cached English map
 
 
 class NewGameTests(unittest.TestCase):

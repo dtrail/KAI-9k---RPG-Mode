@@ -359,4 +359,14 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 📸 Screenshots
 
-New screenshots are coming soon.
+Taken in Kai's normal chat with Gemini 3.5 Flash Lite as GM (German game language).
+
+<p align="center"><img src="screenshots/visual_novel.jpg" width="350" alt="Visual novel: narrator text and a dialogue card with the speaker's portrait"><br><em>Visual novel: narrator text and a dialogue card with the speaker's portrait</em></p>
+<p align="center"><img src="screenshots/storyflow.jpg" width="350" alt="A turn in the chat: place picture, narrator, the player's own line on the right"><br><em>A turn in the chat: place picture, narrator, the player's own line on the right</em></p>
+<p align="center"><img src="screenshots/scenery.jpg" width="350" alt="HUD header with status badges, tabs and the backdrop of the current place"><br><em>HUD header with status badges, tabs and the backdrop of the current place</em></p>
+<p align="center"><img src="screenshots/actions.jpg" width="350" alt="Action buttons, free-action field and pause"><br><em>Action buttons, free-action field and pause</em></p>
+<p align="center"><img src="screenshots/character.jpg" width="350" alt="Character tab with the player's portrait, street name, role and stats"><br><em>Character tab with the player's portrait, street name, role and stats</em></p>
+<p align="center"><img src="screenshots/inventory.jpg" width="350" alt="Inventory: equipped slots, gear with Equip / Use buttons"><br><em>Inventory: equipped slots, gear with Equip / Use buttons</em></p>
+<p align="center"><img src="screenshots/map.jpg" width="350" alt="Fog-of-war map: known places, roads and unexplored spots (?)"><br><em>Fog-of-war map: known places, roads and unexplored spots (?)</em></p>
+<p align="center"><img src="screenshots/ui_heartbeat_events.png" width="350" alt="Heartbeat event arriving while you are away"><br><em>Heartbeat event arriving while you are away</em></p>
+<p align="center"><img src="screenshots/background_shell.png" width="350" alt="The scripts running in Kai's sandbox shell"><br><em>The scripts running in Kai's sandbox shell</em></p>

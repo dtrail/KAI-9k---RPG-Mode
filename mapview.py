@@ -90,7 +90,8 @@ def hinted(nodes, edges):
 
 def version(state):
     nodes, edges, here = map_data(state)
-    raw = json.dumps([[(n["id"], n.get("discovered"), n.get("visited")) for n in nodes], here], sort_keys=True)
+    # everything the picture shows: names (language switch, new game), positions, roads, legend language
+    raw = json.dumps([nodes, edges, here, i18n.current(state)], sort_keys=True, default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:10]
 
 

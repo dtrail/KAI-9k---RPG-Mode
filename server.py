@@ -1215,7 +1215,11 @@ def api_visuals(data: dict):
             continue
         iid = providers.register(kind, key, prompt[:600], sett)
         providers.enqueue(iid)
-        urls[key] = f"{rpgpaths.WEBUI_URL}img/{iid}"
+        # ?v=: the id only depends on the subject, so a new game's "safehouse" has the same path as the old one;
+        # the version (from the stored prompt) keeps Kai's image cache from showing the old picture.
+        meta = providers._index().get(iid, {})
+        ver = hashlib.sha1(f"{meta.get('prompt', '')}|{meta.get('created', '')}".encode()).hexdigest()[:8]
+        urls[key] = f"{rpgpaths.WEBUI_URL}img/{iid}?v={ver}"
     return {"urls": urls}
 
 
