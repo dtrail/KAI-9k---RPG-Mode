@@ -207,6 +207,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.get("/api/state").json()["name"], "Godis")
 
+    def test_stop_button_in_hud_and_webui(self):
+        with mock.patch.object(hud, "webui_running", return_value=True):
+            on = json.dumps(hud.tab_audio(), ensure_ascii=False)
+        with mock.patch.object(hud, "webui_running", return_value=False):
+            off = [b for c in hud.tab_audio() if c["type"] == "row" for b in c["children"] if b["label"] == "WebUI beenden"]
+        self.assertIn("bash /root/rpg/start_webui.sh stop; python3 /root/rpg/hud.py --tab settings", on)
+        self.assertIs(off[0]["enabled"], False)
+        self.assertIn('onclick="stopWebui()"', self.client.get("/").text)
+        with mock.patch("subprocess.Popen") as run:
+            self.assertEqual(self.client.post("/api/stop", headers={"origin": "https://evil.example"}).status_code, 403)
+            run.assert_not_called()
+            self.assertTrue(self.client.post("/api/stop").json()["success"])
+        self.assertTrue(run.call_args[0][0][2].endswith("start_webui.sh' stop"))
+
     def test_waiting_page_gets_the_new_scene_at_once(self):
         import threading
         import time
@@ -1049,7 +1063,7 @@ class PromptLimitTests(unittest.TestCase):
             book = f.read()
         for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create",
                      "engine.py create", "toggle_pause", "travel", "use_item", "equip_item", "upgrade_skill",
-                     "action_with_item", "start_webui", "restart_webui", "run:", "status", "check", "attack",
+                     "action_with_item", "start_webui", "restart_webui", "stop_webui", "run:", "status", "check", "attack",
                      "damage", "heal", "luck", "credits", "item add", "equip", "quest add", "contact", "xp",
                      "upgrade", "discover", "turn.py", "ACTIONS:", "LOG:", "LOOK:", "PLACE:", "ALERT:",
                      "GM NOTE", "--tab", "newgame"):

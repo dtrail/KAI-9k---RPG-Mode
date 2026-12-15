@@ -822,6 +822,8 @@ def tab_audio():
                    run="bash /root/rpg/start_webui.sh", area="settings"),
             button(t("restart_webui"), "restart_webui", "outlined", enabled=running,
                    run="bash /root/rpg/start_webui.sh restart", area="settings"),
+            button(t("stop_webui"), "stop_webui", "text", enabled=running,
+                   run="bash /root/rpg/start_webui.sh stop", area="settings"),
         ]},
         text(t("webui_hint"), "caption"),
         {"type": "divider"},

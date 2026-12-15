@@ -1236,9 +1236,8 @@ def api_boot():
     return {"boot": BOOT_ID}
 
 
-@app.post("/api/restart")
-def api_restart():
-    """Restart the WebUI (new code after an update). The script runs detached, so it survives this process."""
+def _run_start_script(mode):
+    """start_webui.sh restart|stop for this server. The script runs detached, so it survives this process."""
     import subprocess
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_webui.sh")
     try:  # the script stops the PID in webui.pid: make sure that is really this server
@@ -1246,9 +1245,20 @@ def api_restart():
             f.write(str(os.getpid()))
     except OSError:
         pass
-    subprocess.Popen(["sh", "-c", f"sleep 1; sh '{script}' restart"], start_new_session=True,
+    subprocess.Popen(["sh", "-c", f"sleep 1; sh '{script}' {mode}"], start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     return {"success": True}
+
+
+@app.post("/api/restart")
+def api_restart():
+    """New code after an update."""
+    return _run_start_script("restart")
+
+
+@app.post("/api/stop")
+def api_stop():
+    return _run_start_script("stop")
 
 
 @app.post("/api/tts_scene")

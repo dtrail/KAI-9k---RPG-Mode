@@ -241,9 +241,10 @@ It also holds all settings: TTS engine and models, API keys, pictures, character
 ```bash
 bash /root/rpg/start_webui.sh            # start if not running (the GM does this once per session)
 bash /root/rpg/start_webui.sh restart    # after updates; log: /root/rpg_save/webui.log
+bash /root/rpg/start_webui.sh stop       # also a button in the HUD (Settings) and in the WebUI (Settings)
 ```
 
-*⚙️ Settings* in the HUD shows whether the WebUI runs and has *Open WebUI* / *Start WebUI* buttons.
+*⚙️ Settings* in the HUD shows whether the WebUI runs and has *Open* / *Start* / *Restart* / *Stop WebUI* buttons.
 
 **First time:** tick *"Enable voice narration"*, pick an engine, save, then tap *"Voice the last scene"* once.
 Browsers block autoplay until the page got one tap; after that new scenes play automatically.

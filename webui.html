@@ -133,6 +133,7 @@
             <input type="password" id="poll-token" autocomplete="off" placeholder="optional" style="width:100%"><br><br>
             <button onclick="saveSettings()" style="background:#00bfa5;color:#000;border:none;padding:8px 16px;border-radius:4px;font-weight:bold;margin-bottom:10px;">{{w_save}}</button>
             <button onclick="restartWebui()" class="secondary" style="margin-bottom:10px;">{{w_restart}}</button>
+            <button onclick="stopWebui()" class="secondary" style="margin-bottom:10px;">{{w_stop}}</button>
             <span id="restart-status" style="font-size:0.8rem;"></span>
 
             <h3 style="margin-top:15px;">{{w_voices_title}}</h3>
@@ -288,11 +289,13 @@ function renderScene(scene) {
 }
 
 // wait = seconds the server may hold the answer until there is a new scene. -> false if the server is away.
+let waiting = null;  // the open question
 async function checkNewScene(wait) {
+    const ctl = new AbortController(), late = setTimeout(() => ctl.abort(), ((wait || 0) + 15) * 1000);
+    if (wait) waiting = ctl;
     try {
         const ask = wait && lastSceneId !== null ? '?wait=' + wait + '&after=' + encodeURIComponent(lastSceneId) : '';
-        const opt = ask && AbortSignal.timeout ? {signal: AbortSignal.timeout((wait + 15) * 1000)} : {};
-        let data = await (await fetch('/api/latest_scene' + ask, opt)).json();
+        let data = await (await fetch('/api/latest_scene' + ask, {signal: ctl.signal})).json();
         if (!data.exists || !data.scene) {
             if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
             return true;
@@ -308,12 +311,18 @@ async function checkNewScene(wait) {
         }
         return true;
     } catch (e) { return false; /* server restarting */ }
+    finally { clearTimeout(late); }
 }
 // No timer between two questions: in the background browsers run timers once a minute at best.
+const GONE = 20;
+let serverAway = 0;  // questions in a row without an answer (one every 3 s)
 async function watchScenes() {
     for (;;) {
         const t0 = Date.now();
-        const ok = await checkNewScene(20);
+        const ok = await checkNewScene(serverAway ? 0 : 20);  // after an outage: ask for an answer at once
+        const was = serverAway;
+        serverAway = ok ? 0 : serverAway + 1;
+        if ((was >= GONE) !== (serverAway >= GONE)) keepAwake();  // server off for a minute: let the page sleep
         if (!ok || Date.now() - t0 < 200) await new Promise(r => setTimeout(r, ok ? 500 : 3000));
     }
 }
@@ -338,12 +347,16 @@ function autoVoice() {
 }
 async function keepAwake() {
     const note = document.getElementById('awake-status');
-    if (!autoVoice()) { if (awake) awake.pause(); note.innerText = ''; return; }
+    if (!autoVoice() || serverAway >= GONE) {
+        if (awake) awake.pause();
+        note.innerText = serverAway >= GONE ? T.w_stopped : '';
+        return;
+    }
     if (!awake) {
         awake = new Audio(quietTone());
         awake.loop = true;
         // another app took the sound (dictation, a call): take it back afterwards
-        awake.onpause = () => setTimeout(() => { if (autoVoice()) keepAwake(); }, 2000);
+        awake.onpause = () => setTimeout(() => { if (autoVoice() && serverAway < GONE) keepAwake(); }, 2000);
     }
     try {
         if (awake.paused) await awake.play();
@@ -499,6 +512,15 @@ loadData();
 loadCharacters();
 </script>
 <script>
+async function stopWebui() {
+    if (!confirm(T.w_stop_confirm)) return;
+    try { await fetch('/api/stop', {method: 'POST'}); } catch (e) { return; }
+    stopAudio();
+    serverAway = GONE;  // no need to stay awake for a server that is off
+    if (waiting) waiting.abort();  // or the dying server would still answer this one
+    keepAwake();
+    document.getElementById('restart-status').textContent = T.w_stopped;
+}
 async function restartWebui() {
     const st = document.getElementById('restart-status');
     st.textContent = T.w_restarting;

@@ -46,7 +46,7 @@ EOF
 ## Buttons
 They arrive as `Responded with: action: <event>, …`. If there is `run: <command>`, run exactly that first.
 - `free_action` → `free_action: …` is what the player does. Resolve it like any action.
-- `open_area`, `equip_item`, `upgrade_skill`, `toggle_pause`, `start_webui`, `restart_webui` → menu: the `run:` command prints
+- `open_area`, `equip_item`, `upgrade_skill`, `toggle_pause`, `start_webui`, `restart_webui`, `stop_webui` → menu: the `run:` command prints
   the finished block, answer with it. No story turn.
 - `use_item`, `travel` → the `run:` command, then the scene with turn.py.
 - `action_with_item` → the player wants to do something with that item: use it in the scene or ask what.
