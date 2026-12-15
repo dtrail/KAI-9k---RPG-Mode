@@ -3,6 +3,7 @@
 ## Status: Stable / WIP (work in progress)
 
 **✅ *Stable*** - In the stable branch you always find the stable and playable build.
+
 **🚧 *master*** - This branch is actively in development. Expect bugs and updates that need a new game or a freshly pasted soul prompt.
 
 
