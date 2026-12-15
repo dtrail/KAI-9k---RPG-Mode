@@ -1,5 +1,10 @@
 # Kai 9000 Text-RPG Engine ("Neon Ash" & World Generator)
 
+## 🚧 Status: WIP (work in progress)
+
+**Playable, but not stable yet.** Expect bugs, and updates that need a new game or a freshly pasted soul.
+This line changes to ✅ *Stable* once the game runs reliably.
+
 > ⚠️ **Play in Kai's normal chat. Do NOT use Kai's interactive mode.** Kai's own prompt in interactive mode makes the model build
 > its own UI instead of the game's HUD; you get a few buttons, no free-action field and no voice. In the normal chat every turn
 > is a complete HUD with the whole scene as a visual novel.
