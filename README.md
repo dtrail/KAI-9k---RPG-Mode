@@ -157,7 +157,13 @@ The **🗺️ Map** tab shows a city map that reveals itself as you play:
 A save guard checks `state.json` before every HUD: broken JSON or impossible values are repaired, and the last good
 version is kept in `backups/`.
 
-**New game:** move the old save away (`mv /root/rpg_save /root/rpg_save_old`), then start a new chat.
+**New game:**
+
+1. Say "new game" in the chat (any language). The GM runs `engine.py newgame`: the old game (state, log, pictures,
+   character voices) moves to `/root/rpg_save/archive/<date-time>/`, and the game starts over with the language picker.
+   Your settings, API keys and offline voices stay.
+2. **Clean up Kai too:** delete Kai's memories about the old game and start a **new chat**. Otherwise the model
+   remembers old characters, places and the old language and mixes them into the new game.
 
 **Update:**
 

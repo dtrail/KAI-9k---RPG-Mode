@@ -1,6 +1,7 @@
 """Rules engine for the GM. All commands read/write the save dir (rpgpaths.SAVE_DIR).
 
     python3 /root/rpg/engine.py init [neon_ash|empty_world]  # create save from a template (never overwrites)
+    python3 /root/rpg/engine.py newgame                  # archive the current game, fresh save, language picker
     python3 /root/rpg/engine.py language <en|de|English|…>  # game language (before creation: world in that language)
     python3 /root/rpg/engine.py check "<Skill>" [DV] [Mod]   # attribute + skill + 1d10 (crit/fumble)
     python3 /root/rpg/engine.py roll <Mod> [DV]              # free roll
@@ -22,6 +23,8 @@ import math
 import os
 import random
 import re
+import shutil
+import time
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -696,6 +699,35 @@ def set_language(raw):
         print(f"Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create  (character form in {i18n.name(code)})")
 
 
+GAME_FILES = ("state.json", "log.md", "rules.md", "visuals.json", "characters.json", "latest_scene.json",
+              "creation_draft.json", ".mode_tip_shown", "images", "backups")
+
+
+def new_game(template=None):
+    """Archive everything that belongs to the current game and start a fresh one.
+    Kept: settings (API keys), offline voices, language packs, the voice catalog."""
+    old = load_state() or {}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = os.path.join(rpgpaths.SAVE_DIR, "archive", stamp)
+    moved = []
+    for name in GAME_FILES:
+        src = os.path.join(rpgpaths.SAVE_DIR, name)
+        if os.path.exists(src):
+            os.makedirs(dest, exist_ok=True)
+            shutil.move(src, os.path.join(dest, name))
+            moved.append(name)
+    try:  # the old scene must not end up in the new game
+        os.remove(rpgpaths.SCENE_FILE)
+    except OSError:
+        pass
+    rpgpaths.ensure_save_dir(template or old.get("template") or "neon_ash", "en", overwrite=True)
+    i18n._cache.clear()
+    who = (old.get("player") or {}).get("name") if isinstance(old.get("player"), dict) else None
+    print((f"OLD GAME ARCHIVED{' (' + who + ')' if who else ''}: {dest}\n" if moved else "")
+          + "NEW GAME ready, language not chosen yet. Forget everything about earlier games (characters, places, "
+          f"events). Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create (language picker, then the character form).")
+
+
 # --------------------------------------------------------------------------
 def main(args):
     cmd = args[0] if args else ""
@@ -710,6 +742,8 @@ def main(args):
             save_state(st)
         print(f"Save ready: {rpgpaths.SAVE_DIR}" + ("" if st.get("language") or st.get("character_created") else
               f". Language not chosen yet: python3 {rpgpaths.RPG_ROOT}/hud.py --create shows the language picker."))
+    elif cmd in ("newgame", "new_game", "new"):
+        new_game(a[0] if a else None)
     elif cmd == "language" and a:
         set_language(" ".join(a))
     elif cmd == "check" and a:

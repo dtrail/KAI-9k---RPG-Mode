@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAVE = tempfile.mkdtemp(prefix="rpg_test_save_")
 os.environ["RPG_SAVE_DIR"] = SAVE
+os.environ["RPG_SCENE_FILE"] = os.path.join(SAVE, "scene.txt")  # never touch the real /tmp/scene.txt
 sys.path.insert(0, ROOT)
 
 import rpgpaths  # noqa: E402
@@ -349,6 +350,7 @@ def red_state(lang="de"):
 class RedRulesTests(unittest.TestCase):
     def setUp(self):
         import engine
+        import i18n
         self.engine = engine
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
 
@@ -805,6 +807,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_upgrade_uses_stored_skill_name(self):
         import engine
+        import i18n
         st = red_state()
         st["player"]["ip"] = 200
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
@@ -816,6 +819,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_damage_with_numeric_armor(self):
         import engine
+        import i18n
         rpgpaths.save_json(rpgpaths.STATE_PATH, dict(STATE, armor=2, hp=11, max_hp=11))
         with mock.patch("random.randint", side_effect=[3, 4]), mock.patch("sys.stdout", io.StringIO()):
             engine.main(["damage", "2d6"])
@@ -894,6 +898,7 @@ class CharacterCreationTests(unittest.TestCase):
 
     def setUp(self):
         import engine
+        import i18n
         self.engine = engine
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
         for f in (engine.DRAFT_PATH, hud.VISUALS_PATH):
@@ -940,6 +945,7 @@ class CharacterCreationTests(unittest.TestCase):
 
     def test_all_sliders_maxed(self):
         import engine
+        import i18n
         self.assertEqual(set(engine.balance_stats({k: 8 for k in engine.STAT_KEYS}).values()), {6})
 
     def test_missing_name_keeps_draft_for_form(self):
@@ -961,6 +967,7 @@ class LanguageTests(unittest.TestCase):
 
     def setUp(self):
         import engine
+        import i18n
         import i18n
         self.engine, self.i18n = engine, i18n
         for f in (rpgpaths.STATE_PATH, engine.DRAFT_PATH):
@@ -1157,6 +1164,32 @@ class PlayerPortraitTests(unittest.TestCase):
         tab = h["children"][-1]["tabs"][1]["children"]
         self.assertEqual(tab[0]["children"][0]["imageUrl"], "http://x/kade.png")
         self.assertEqual(tab[0]["children"][1]["children"][0]["value"], "Kade")
+
+
+class NewGameTests(unittest.TestCase):
+    def test_newgame_archives_old_game_and_asks_for_language(self):
+        st = red_state("de") | {"character_created": True}
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        d = rpgpaths.SAVE_DIR
+        rpgpaths.save_json(os.path.join(d, "visuals.json"), {"characters": {"mira": {"look": "x"}}})
+        rpgpaths.save_json(os.path.join(d, "settings.json"), {"gemini_api_key": "k"})
+        os.makedirs(os.path.join(d, "images"), exist_ok=True)
+        out = io.StringIO()
+        import engine
+        import i18n
+        with mock.patch("sys.stdout", out):
+            engine.main(["newgame"])
+        self.assertIn("OLD GAME ARCHIVED", out.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(d, "visuals.json")))
+        self.assertFalse(os.path.exists(os.path.join(d, "images")))
+        self.assertEqual(rpgpaths.load_json(os.path.join(d, "settings.json")), {"gemini_api_key": "k"})
+        new = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        self.assertFalse(new.get("character_created"))
+        self.assertIsNone(i18n.current(new))  # -> language picker
+        archived = os.listdir(os.path.join(d, "archive"))[-1]
+        self.assertTrue(os.path.exists(os.path.join(d, "archive", archived, "visuals.json")))
+        ui = json.dumps(hud.creation_form(), ensure_ascii=False)
+        self.assertIn("set_language", ui)
 
 
 class GuttedSaveTests(unittest.TestCase):

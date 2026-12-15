@@ -17,6 +17,12 @@ The game runs only in Kai's normal chat; Kai's interactive mode is NOT supported
 - If the engine says there is no UI pack for the language: do the one-time translation it describes (translate `/root/rpg/lang/en.json`, then `python3 /root/rpg/i18n.py install <code> <file>`). Until then menus are English.
 
 ## New game (character creation)
+The player asks for a new game ("new game", "neues Spiel", any language) →
+`python3 /root/rpg/engine.py newgame` FIRST. It moves the old game (state, log, pictures, voices of its characters)
+to `/root/rpg_save/archive/<time>/` and starts a fresh save without a language, so the picker comes next.
+Never set `character_created` to false by hand: the old world, language and pictures would stay.
+Everything from earlier games (names, places, events, your memory of them) no longer exists.
+
 `character_created` is `false` → do NOT build your own form. Instead:
 1. Run `python3 /root/rpg/hud.py --create` and output the kai-ui block unchanged (a short greeting, nothing more).
 2. Without a language it shows the language picker. The answer comes as `Responded with: action: set_language, lang: en` (or `lang_other: …`).
