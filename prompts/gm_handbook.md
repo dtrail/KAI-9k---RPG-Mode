@@ -3,7 +3,8 @@
 ## Commands (`python3 /root/rpg/engine.py …`)
 | Situation | Command |
 |---|---|
-| Where things stand, waiting events | `status` |
+| Start of every story turn | `act "<what the player does>"` (where things stand, waiting events, next steps) |
+| Only look up where things stand | `status` |
 | Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard) |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
 | Player is hit | `damage <dice>` (`--ap` ignores armor) |
@@ -48,7 +49,8 @@ They arrive as `Responded with: action: <event>, …`. If there is `run: <comman
 - `free_action` → `free_action: …` is what the player does. Resolve it like any action.
 - `open_area`, `equip_item`, `upgrade_skill`, `toggle_pause`, `start_webui`, `restart_webui`, `stop_webui` → menu: the `run:` command prints
   the finished block, answer with it. No story turn.
-- `use_item`, `travel` → the `run:` command, then the scene with turn.py.
+- `use_item`, `travel` and your own ACTIONS → the `run:` command ends with `engine.py act`: do the steps it prints, the scene
+  goes through turn.py. A scene you only write into the chat is neither saved nor voiced.
 - `action_with_item` → the player wants to do something with that item: use it in the scene or ask what.
 - A full backpack, map or skill list folds into one dropdown: the answer then carries `inv_use`, `inv_equip`, `inv_other`,
   `travel_to` or `up_skill` with the chosen entry instead of `run:`. Put that name into the command `gm:` shows.

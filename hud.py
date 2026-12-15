@@ -158,7 +158,10 @@ def text(value, style=None, bold=None, color=None):
 # Kai puts a button's data into the model's next message ("Responded with: action: x, gm: …").
 # Small models follow the newest message far better than the soul: after a few turns Gemini
 # stopped running any tool and invented HUDs. So every game button carries the turn reminder.
-GM_REMINDER = "engine.py as needed, then turn.py with THIS turn's scene; answer ONLY with its kai-ui block"
+# 2026-12-15: a reminder alone was not enough. Menu buttons had an exact command and worked, story buttons had
+# none and the model wrote scene and HUD itself (no voice, no log). So story buttons carry `engine.py act` too.
+GM_REMINDER = "story turn: run it, do the steps it prints, answer ONLY with the kai-ui block turn.py prints, never your own"
+ACT_CMD = "python3 /root/rpg/engine.py act"
 # The whole answer of these two goes to engine.py, which prints the next screen itself.
 # Typed text travels through a quoted heredoc: quotes, $ and backticks in a name or look stay text.
 RUN_ONLY = "menu, no story turn: run it, answer ONLY with the kai-ui block it prints"
@@ -179,14 +182,18 @@ def arg(value):
 HUD_CMD = "python3 /root/rpg/hud.py --tab "
 
 
-def button(label, event, variant="outlined", data=None, collect=None, enabled=True, run=None, area=None, gm=None):
-    """run = engine command. area = this is a menu action: afterwards only that area is shown again, no story turn."""
+def button(label, event, variant="outlined", data=None, collect=None, enabled=True, run=None, area=None, gm=None, act=None):
+    """run = engine command. area = this is a menu action: afterwards only that area is shown again, no story turn.
+    Everything else starts a story turn; act = what the player does, in words (default: the label, "" = typed text)."""
     # Kai drops the event name when a button sends data ("Responded with: to: markt"),
     # so the event always travels inside the data as "action". `run` = the exact engine command.
     payload = {"action": event, **(data or {})}
     cmds = [run if run.startswith("bash ") else "python3 /root/rpg/engine.py " + run] if run else []
     if area and not gm:
         cmds.append(HUD_CMD + area)
+    elif not gm and event not in FORM_REMINDERS:
+        words = label if act is None else act
+        cmds.append(ACT_CMD + (" " + arg(words) if words else ""))
     if cmds:
         payload["run"] = "; ".join(cmds)
     payload["gm"] = gm or (RUN_ONLY if area else FORM_REMINDERS.get(event, GM_REMINDER))
@@ -243,11 +250,12 @@ def few(v, seq, newest=False):
 def picker(sid, names, label, event, cmd="", area=None):
     """One dropdown + its button instead of a button per entry. The answer carries the choice as `<sid>: <entry>`."""
     names = list(dict.fromkeys(map(str, names)))[:60]
-    gm = GM_REMINDER
-    if cmd:
-        gm = f'run python3 /root/rpg/engine.py {cmd} "<{sid}>"' + (
-            f"; {HUD_CMD}{area}, answer ONLY with the kai-ui block it prints (menu, no story turn)" if area
-            else ", then turn.py with THIS turn's scene; answer ONLY with its kai-ui block")
+    first = f'python3 /root/rpg/engine.py {cmd} "<{sid}>"; ' if cmd else ""
+    if area:
+        gm = f"menu, no story turn: run {first}{HUD_CMD}{area} and answer ONLY with the kai-ui block it prints"
+    else:
+        gm = (f'story turn: run {first}{ACT_CMD} "{label}: <{sid}>", do the steps it prints, '
+              "answer ONLY with the kai-ui block turn.py prints, never your own")
     return [{"type": "select", "id": sid, "options": names, "selected": names[0]},
             button(label, event, "tonal", collect=[sid], gm=gm)]
 
@@ -527,7 +535,7 @@ def tab_action(v, scene, actions, narration, image=None, urls=None):
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
                "placeholder": t("free_action_hint", name=v["name"])})
     ch.append({"type": "row", "children": [
-        button(t("do_it"), "free_action", "filled", collect=["free_action"]),
+        button(t("do_it"), "free_action", "filled", collect=["free_action"], act=""),
         button(t("resume") if v["paused"] else t("pause"), "toggle_pause", "text", run="toggle", area="action"),
     ]})
     return ch
@@ -632,11 +640,13 @@ def item_info(item):
 def item_card(item, copy=True):
     name, desc, kind = item_info(item)
     if kind == "use":
-        row = [button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use {arg(name)}')]
+        row = [button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use {arg(name)}',
+                      act=f'{t("use")}: {name}')]
     elif kind == "equip":
         row = [button(t("equip"), "equip_item", "tonal", data={"item": name}, run=f'equip {arg(name)}', area="inventory")]
     else:
-        row = [button(t("item_action"), "action_with_item", "outlined", data={"item": name})]
+        row = [button(t("item_action"), "action_with_item", "outlined", data={"item": name},
+                      act=f'{t("item_action")}: {name}')]
     if copy:
         row.append({"type": "button", "label": t("copy"), "variant": "text",
                     "action": {"type": "copy_to_clipboard", "text": t("copy_text", name=name)}})
@@ -727,7 +737,7 @@ def tab_quests(v):
         ch.append({"type": "card", "children": [
             text(title, "body", bold=True),
             text(job.get("notes", "") if isinstance(job, dict) else "", "caption"),
-            button(t("accept"), "accept_job", "tonal", data={"job": title})]})
+            button(t("accept"), "accept_job", "tonal", data={"job": title}, act=f'{t("accept")}: {title}')]})
     fac = " • ".join(f"{k.replace('_', ' ')} ({signed(x)})" for k, x in v["factions"].items())
     info = [t("danger", v=f"{v['danger']}/5") if v["danger"] is not None and "/" not in str(v["danger"])
             else t("danger", v=v["danger"]) if v["danger"] else None,
@@ -774,7 +784,8 @@ def tab_map(v):
         elif targets:
             ch.append({"type": "column", "children": [
                 button(t("travel_button", name=n["name"], ticks=ticks) + (t("travel_legs", legs=legs) if legs > 1 else ""),
-                       "travel", "outlined", data={"to": n["id"]}, run=f'travel {arg(n["id"])}')
+                       "travel", "outlined", data={"to": n["id"]}, run=f'travel {arg(n["id"])}',
+                       act=f'{t("travel")}: {n["name"]}')
                 for ticks, legs, n in targets]})
         else:
             ch.append(text(t("no_route"), "caption", color="secondary"))
@@ -785,7 +796,7 @@ def tab_map(v):
             button(s, "travel", "filled" if s == v["location"] else "outlined", data={"to": s}, enabled=s != v["location"])
             for s in v["sectors"]]})
     ch.append({"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")})
-    ch.append(button(t("travel"), "travel", "tonal", collect=["travel_to"]))
+    ch.append(button(t("travel"), "travel", "tonal", collect=["travel_to"], act=""))
     return ch
 
 
@@ -865,6 +876,10 @@ def write_latest_scene(narration, v, actions=(), focus=""):
     }
     os.makedirs(rpgpaths.SAVE_DIR, exist_ok=True)
     rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, scene)
+    try:
+        os.remove(rpgpaths.OPEN_TURN_PATH)  # the player's action has its scene
+    except OSError:
+        pass
     return scene
 
 
@@ -1101,7 +1116,7 @@ def fallback_hud(alerts, scene="", actions=None):
     if btns:
         ch.append({"type": "column", "children": btns})
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action")})
-    ch.append(button(t("do_it"), "free_action", "filled", collect=["free_action"]))
+    ch.append(button(t("do_it"), "free_action", "filled", collect=["free_action"], act=""))
     return {"type": "column", "children": ch}
 
 

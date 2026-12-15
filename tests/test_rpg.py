@@ -1148,7 +1148,8 @@ class CharacterCreationTests(unittest.TestCase):
     def test_buttons_carry_their_event_name(self):
         b = hud.button("Reisen", "travel", data={"to": "markt"}, run='travel "markt"')
         self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt", "gm": hud.GM_REMINDER,
-                                               "run": 'python3 /root/rpg/engine.py travel "markt"'})
+                                               "run": 'python3 /root/rpg/engine.py travel "markt"; '
+                                                      'python3 /root/rpg/engine.py act "Reisen"'})
         self.assertEqual(hud.button("X", "flee")["action"]["data"]["action"], "flee")
 
 
@@ -1471,7 +1472,7 @@ class TurnScriptTests(unittest.TestCase):
             beat = f.read()
         self.assertLessEqual(len(soul), 2600)
         self.assertLessEqual(len(beat), 1000)
-        for want in ("turn.py", "engine.py status", "check", "never edit state.json", "ACTIONS:", "LOG:"):
+        for want in ("turn.py", "engine.py act", "check", "never edit state.json", "ACTIONS:", "LOG:"):
             self.assertIn(want, soul)
         self.assertNotIn("hud.py --narration", soul)
 
@@ -1941,6 +1942,57 @@ class KaiLimitTests(unittest.TestCase):
         self.assertIn("Anfang.", ui)
         self.assertIn("Fliehen", ui)
         self.assertIn("free_action", ui)
+
+
+class StoryTurnTests(unittest.TestCase):
+    """2026-12-15: story buttons had only a reminder, no command: the GM wrote scene and HUD itself, nothing was voiced."""
+    setUp, run_engine, turn = KaiLimitTests.setUp, KaiLimitTests.run_engine, KaiLimitTests.turn
+
+    def buttons(self, n):
+        if isinstance(n, dict):
+            if n.get("type") == "button" and n["action"]["type"] == "callback":
+                yield n
+            for v in n.values():
+                yield from self.buttons(v)
+        elif isinstance(n, list):
+            for v in n:
+                yield from self.buttons(v)
+
+    def test_every_button_carries_an_exact_command(self):
+        self.turn("[Narrator]: Regen.\nACTIONS: Nimm den \"Chip\" | Zahle $5 | Geh")
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        scene = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)
+        import shlex
+        for k in hud.TAB_KEYS:
+            for b in self.buttons(hud.build_hud(st, "", scene["actions"], scene["text"], tab=k)):
+                self.assertIn("run", b["action"]["data"], b["label"])
+        runs = {b["label"]: b["action"]["data"]["run"] for b in self.buttons(hud.build_hud(st, "", scene["actions"]))}
+        for label in ('Nimm den "Chip"', "Zahle $5", "Geh"):
+            self.assertEqual(shlex.split(runs[label])[1:], ["/root/rpg/engine.py", "act", label])
+        self.assertEqual(runs["Ausführen"], hud.ACT_CMD)  # typed text stands in the message
+
+    def test_act_hands_over_the_next_step_and_turn_closes_it(self):
+        out = self.run_engine("act", "Den Chip nehmen")
+        for want in ("PLAYER ACTION: Den Chip nehmen", "Vex (Netrunner)", "turn.py <<'EOF'", "in Deutsch", "Never write a kai-ui"):
+            self.assertIn(want, out)
+        self.assertNotIn("MISSED", out)
+        self.assertNotIn("MISSED", self.run_engine("act", "Den Chip nehmen"))  # the same call repeated
+        self.assertIn("NEXT: the scene through turn.py", self.run_engine("credits", "+10"))
+        self.turn("[Narrator]: Der Chip ist warm.")
+        self.assertFalse(os.path.exists(rpgpaths.OPEN_TURN_PATH))
+        self.assertNotIn("NEXT:", self.run_engine("credits", "+10"))
+
+    def test_skipped_turn_is_noticed(self):
+        self.turn("[Narrator]: Regen.")
+        self.run_engine("act", "Fliehen")
+        self.turn("[Narrator]: Regen.")  # the old scene again is no new turn
+        self.assertIn("MISSED TURN: after the last action (Fliehen)", self.run_engine("act", "Klettern"))
+
+    def test_act_without_a_character_leads_to_the_form(self):
+        self.run_engine("newgame")
+        out = self.run_engine("act", "Los")
+        self.assertIn("NO CHARACTER YET", out)
+        self.assertNotIn("turn.py", out)
 
 
 class HeartbeatTests(unittest.TestCase):

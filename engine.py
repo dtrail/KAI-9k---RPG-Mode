@@ -1,5 +1,6 @@
 """Neon Ash Lite rules engine. The GM never edits state.json by hand: every change is a command.
 
+    python3 /root/rpg/engine.py act "<what the player does>"   # ALWAYS first in a turn: where things stand + next steps
     python3 /root/rpg/engine.py status                         # where, health, money, gear, quests, contacts, events
     python3 /root/rpg/engine.py check <skill|attribute> [DV] [mod]  # 2d6 + attribute + skill + gear
     python3 /root/rpg/engine.py attack [weapon] [DV]          # player attacks: check + weapon damage
@@ -603,6 +604,37 @@ def add_event(text):
     print(f"EVENT WAITING: {text.strip()}")
 
 
+def next_steps():
+    return f"""NOW, in this order:
+1. Risky? python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>. Damage, money, items, quests, contacts: the engine.py command for it.
+2. Write the next scene INTO this command and run it. Only this shows, saves and voices the scene:
+python3 /root/rpg/turn.py <<'EOF'
+[Narrator]: <what happens, 2-3 short paragraphs in {i18n.name(i18n.current())}>
+[<Name>|<m or f>|<tone>]: "<spoken line>"
+ACTIONS: <option> | <option> | <option>
+LOG: <one sentence>
+EOF
+3. Answer ONLY with the kai-ui block turn.py prints. Never write a kai-ui block yourself."""
+
+
+def act(text):
+    """First command of every story turn. The action buttons carry it ready to run: a model runs an exact command
+    far more reliably than it follows a reminder, and the steps it prints are the newest thing it reads."""
+    state = _need_state()
+    if rpgpaths.has_character(state):
+        text, now = text.strip(), time.time()
+        last = rpgpaths.load_json(rpgpaths.OPEN_TURN_PATH) or {}
+        again = last.get("action") == text and now - _int(last.get("at")) < 180  # the same call repeated
+        if last and not again:
+            print(f"MISSED TURN: after the last action ({last.get('action') or 'typed by the player'}) no new scene went "
+                  "through turn.py: nothing of it was saved or voiced. Put what happened there into the LOG line as well.")
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, {"action": text, "at": int(now)})
+        print(f"PLAYER ACTION: {text or 'what the player just wrote'}")
+    status()
+    if rpgpaths.has_character(state):
+        print(next_steps())
+
+
 def log(text):
     state = load_state() or {}
     when = state.get("world_time") or f"tick {state.get('world_tick', 0)}"
@@ -938,6 +970,7 @@ def create_character(raw):
           f"{', vehicle: ' + ', '.join(vehicles) if vehicles else ''}. Game running. "
           f"GM: now the first scene in {i18n.name(lang)}: a calm welcome at the starting place, "
           "one quiet hook, no danger yet.")
+    print(next_steps())
     if changed:
         print(f"Attributes were adjusted to {STAT_POINTS} points automatically: {', '.join(changed)}. "
               "Tell the player briefly, don't ask again.")
@@ -983,7 +1016,7 @@ def set_language(raw):
 
 
 GAME_FILES = ("state.json", "log.md", "rules.md", "visuals.json", "characters.json", "latest_scene.json",
-              "creation_draft.json", ".mode_tip_shown", "images", "backups")
+              "creation_draft.json", "open_turn.json", ".mode_tip_shown", "images", "backups")
 
 
 def new_game(template=None):
@@ -1044,11 +1077,16 @@ def init(args):
 
 
 # --------------------------------------------------------------------------
+TURN_COMMANDS = ("check", "attack", "damage", "heal", "luck", "credits", "item", "quest", "contact", "xp", "travel")
+
+
 def main(args):
     try:
         _main(args)
     except BadDice as e:
         print(f"INVALID DICE: {e}")
+    if args and args[0].lower() in TURN_COMMANDS and os.path.exists(rpgpaths.OPEN_TURN_PATH):
+        print("NEXT: the scene through turn.py (heredoc), then answer ONLY with its kai-ui block.")
 
 
 def _main(args):
@@ -1094,6 +1132,8 @@ def _main(args):
         upgrade(" ".join(a))
     elif cmd == "status":
         status()
+    elif cmd == "act":
+        act(" ".join(a))
     elif cmd == "heartbeat":
         heartbeat()
     elif cmd == "event" and " ".join(a).strip():

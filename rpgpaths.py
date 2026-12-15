@@ -20,6 +20,7 @@ LOG_PATH = os.path.join(SAVE_DIR, "log.md")
 RULES_PATH = os.path.join(SAVE_DIR, "rules.md")
 SETTINGS_PATH = os.path.join(SAVE_DIR, "settings.json")
 LATEST_SCENE_PATH = os.path.join(SAVE_DIR, "latest_scene.json")
+OPEN_TURN_PATH = os.path.join(SAVE_DIR, "open_turn.json")  # the player acted, the new scene is still missing
 SCENE_FILE = os.environ.get("RPG_SCENE_FILE", "/tmp/scene.txt")  # the GM writes each scene here
 CHARACTERS_PATH = os.path.join(SAVE_DIR, "characters.json")
 VOICE_CATALOG_PATH = os.path.join(SAVE_DIR, "voice_catalog.json")

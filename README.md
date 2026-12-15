@@ -364,8 +364,10 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
   A HUD shows one area; menus: `python3 /root/rpg/hud.py --tab inventory`, back to the last scene: `--tab action`.
 - **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
   makes the model invent the rest. `fitted_hud()` keeps every block below that: full lists fold into dropdowns first.
-- **Buttons** carry `action` (event), `gm` (a one-line reminder of the turn flow) and, where it applies, `run` (the exact
-  `engine.py` command), so the model doesn't have to work out what an inventory or travel button means.
+- **Buttons** carry `action` (event), `run` (the exact command) and `gm` (one line on what comes next). Menu buttons run one command
+  that prints the finished menu. Story buttons end with `engine.py act "<choice>"`: it prints where things stand and the next
+  steps including the `turn.py` template. Models run an exact command far more reliably than they follow a reminder. If a turn
+  never reached `turn.py`, the next `act` tells the GM.
   Areas: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
   Extra values from extended rule sets show up automatically under Character.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
