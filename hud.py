@@ -757,7 +757,15 @@ def main(argv=None):
             savecheck.check()  # repair a gutted save before showing the form
         except Exception:
             pass
-        return emit(creation_form(), a.check)
+        st0 = rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {}
+        if not st0.get("character_created"):
+            return emit(creation_form(), a.check)
+        # A character exists: never offer the form (submitting it would overwrite the running game).
+        who = (st0.get("player") or {}).get("name", "?") if isinstance(st0.get("player"), dict) else "?"
+        print(f"GM NOTE: character {who} already exists, the game is running. No character creation: "
+              "continue the story with a normal turn (new /tmp/scene.txt, hud.py). New game only if the "
+              "player asks: engine.py newgame.", file=sys.stderr)
+        a.create = False
 
     try:
         guard_findings = guard.check()

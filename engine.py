@@ -740,8 +740,13 @@ def main(args):
         if lang and not st.get("language"):
             st["language"] = i18n.normalize(lang)
             save_state(st)
-        print(f"Save ready: {rpgpaths.SAVE_DIR}" + ("" if st.get("language") or st.get("character_created") else
-              f". Language not chosen yet: python3 {rpgpaths.RPG_ROOT}/hud.py --create shows the language picker."))
+        who = (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None
+        if st.get("character_created"):
+            print(f"Save ready: {rpgpaths.SAVE_DIR}. Running game, character {who or '?'} exists: "
+                  "CONTINUE the story (read state.json, normal turn with hud.py). No character creation.")
+        else:
+            print(f"Save ready: {rpgpaths.SAVE_DIR}" + ("" if st.get("language") else
+                  f". Language not chosen yet: python3 {rpgpaths.RPG_ROOT}/hud.py --create shows the language picker."))
     elif cmd in ("newgame", "new_game", "new"):
         new_game(a[0] if a else None)
     elif cmd == "language" and a:

@@ -1190,6 +1190,17 @@ class TurnReminderTests(unittest.TestCase):
             self.assertNotIn("gm", hud.button("x", ev)["action"]["data"])
 
 
+class ExistingCharacterTests(unittest.TestCase):
+    def test_create_never_shows_the_form_for_a_running_game(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("de") | {"character_created": True})
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            hud.main(["--create"])
+        self.assertNotIn("cc_name", out.getvalue())
+        self.assertIn("tabs", out.getvalue())
+        self.assertIn("already exists", err.getvalue())
+
+
 class NewGameTests(unittest.TestCase):
     def test_newgame_archives_old_game_and_asks_for_language(self):
         st = red_state("de") | {"character_created": True}
