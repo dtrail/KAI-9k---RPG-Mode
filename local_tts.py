@@ -98,7 +98,7 @@ def engine(voice):
 
 def resample(samples, factor):
     """Tiny pitch nudge (also shifts tempo slightly) - same idea as server.pitch_shift_pcm16."""
-    if abs(factor - 1.0) < 0.005:
+    if not samples or abs(factor - 1.0) < 0.005:  # no samples: a line without anything to say
         return samples
     n = len(samples)
     out_len = max(1, int(n / factor))

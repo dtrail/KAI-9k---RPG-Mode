@@ -4,13 +4,13 @@
 | Situation | Command |
 |---|---|
 | Where things stand, waiting events | `status` |
-| Risky action | `check <skill or attribute> <DV>` (DV 10 easy, 13 normal, 15 hard, 18 very hard) |
+| Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard) |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
 | Player is hit | `damage <dice>` (`--ap` ignores armor) |
 | Healing | `heal <dice>` · stimpack: `item use "Stimpack"` heals by itself |
 | Reroll with luck | `luck`, then `check` again · after a long rest: `luck rest` |
 | Money | `credits +200` / `credits -50` (refuses if there is not enough) |
-| Items | `item add "<name>" [qty] [--damage 2d6] [--armor 1] [--heal 1d6] [--bonus Hacking:1] [--effect "…"]` · `item use "<name>"` · `item remove "<name>"` · `equip "<name>"` |
+| Items | `item add "<name>" [qty] [--damage 2d6 [--skill Melee]] [--armor 1] [--heal 1d6] [--bonus Hacking:1] [--effect "…"]` · `item use "<name>" [qty]` · `item remove "<name>" [qty]` · `equip "<name>"` |
 | Jobs | `quest add "<title>" "<notes>"` · `quest note "<title>" "<notes>"` · `quest done "<title>"` · `quest fail "<title>"` |
 | People the player met | `contact "<name>" "<who they are, what they want>"` |
 | Experience | `xp 1` (finished job; 2 for a big one) · `upgrade "<skill>"` |
@@ -53,11 +53,15 @@ They arrive as `Responded with: action: <event>, …`. If there is `run: <comman
 
 ## New game
 1. `engine.py newgame` (only when the player asks; the old game is archived, not deleted).
-2. `python3 /root/rpg/hud.py --create` shows the language picker. Its answer `Responded with: action: set_language, lang: xx`
-   → `engine.py language "<the whole answer>"`, then `hud.py --create` again (character form).
-3. Form answer `Responded with: action: create_character, …` → `engine.py create "<the whole answer>"`
-   (contains quotes: write it to /tmp/char.txt and run `engine.py create /tmp/char.txt`).
-   `NOT CREATED` → show `hud.py --create` again. `CREATED` → first scene: calm arrival, one quiet hook.
+   It prints the language picker: answer with that block. Lost it? `python3 /root/rpg/hud.py --create` shows the current step.
+2. Its answer `Responded with: action: set_language, lang: xx` → the command in `run:`
+   (typed language: `engine.py language "<language>"`).
+   That prints the character form (name, gender, role, 5 attribute sliders, look): answer with that block.
+3. Form answer `Responded with: action: create_character, …` → the whole answer through a quoted heredoc,
+   so quotes and `$` in names stay text: `python3 /root/rpg/engine.py create <<'EOF'` + answer + `EOF`
+   (or write it to /tmp/char.txt and run `engine.py create /tmp/char.txt`).
+   `NOT CREATED` → answer with the form it prints. `CREATED` → first scene: calm arrival, one quiet hook.
+Never build your own form or invent the character: without `CREATED`, turn.py only shows the form.
 A running game never needs the form: `hud.py --create` then just shows the HUD.
 
 ## Language

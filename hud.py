@@ -29,6 +29,7 @@ Both save layouts are supported: the Neon Ash layout ({"player": {...},
 import argparse
 import json
 import re
+import shlex
 import os
 import socket
 import sys
@@ -155,7 +156,20 @@ def text(value, style=None, bold=None, color=None):
 # stopped running any tool and invented HUDs. So every game button carries the turn reminder.
 GM_REMINDER = ("first the engine.py commands this needs, then turn.py with THIS turn's scene; "
                "answer ONLY with its kai-ui block")
-NO_REMINDER = {"set_language", "create_character"}  # their whole answer is passed to engine.py
+# The whole answer of these two goes to engine.py, which prints the next screen itself.
+# Typed text travels through a quoted heredoc: quotes, $ and backticks in a name or look stay text.
+FORM_REMINDERS = {
+    "set_language": "run the command in run: (typed language: engine.py language <<'EOF' + this whole message + EOF); "
+                    "answer ONLY with the kai-ui block it prints",
+    "create_character": "run engine.py create <<'EOF' + this whole message + EOF; "
+                        "CREATED = first scene with turn.py; otherwise answer ONLY with the kai-ui block it prints",
+}
+
+
+def arg(value):
+    """One shell argument for a button's run: command (item and place names can contain quotes or $)."""
+    value = str(value)
+    return f'"{value}"' if not re.search(r'["$`\\!\n]', value) else shlex.quote(value)
 
 
 def button(label, event, variant="outlined", data=None, collect=None, enabled=True, run=None):
@@ -164,8 +178,7 @@ def button(label, event, variant="outlined", data=None, collect=None, enabled=Tr
     payload = {"action": event, **(data or {})}
     if run:
         payload["run"] = "python3 /root/rpg/engine.py " + run
-    if event not in NO_REMINDER:
-        payload["gm"] = GM_REMINDER
+    payload["gm"] = FORM_REMINDERS.get(event, GM_REMINDER)
     action = {"type": "callback", "event": event, "data": payload}
     if collect:
         action["collectFrom"] = collect
@@ -225,7 +238,8 @@ GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "wo
 
 
 def subject_key(name):
-    return re.sub(r"[^0-9a-zäöüß]+", "_", name.strip().lower()).strip("_") or "unknown"
+    """Key for pictures. Letters of every script count, or all Cyrillic/Chinese names would share one face."""
+    return re.sub(r"[\W_]+", "_", str(name).strip().lower()).strip("_") or "unknown"
 
 
 def load_visuals():
@@ -306,10 +320,10 @@ GENDER_LEAD = {"man": "a man, masculine face, male", "woman": "a woman, feminine
 
 
 def known_gender(key, name, tag_parts, player=None):
-    """Gender for a portrait: speaker tag, then the player, then the voice registry (characters.json)."""
-    g = tag_parts[1].strip() if len(tag_parts) > 1 else ""
-    if not g and player:
-        g = str(player.get("gender", ""))
+    """Gender for a portrait: the player's own choice, then the speaker tag, then the voice registry (characters.json)."""
+    g = str(player.get("gender") or "") if player else ""
+    if not g and len(tag_parts) > 1:
+        g = tag_parts[1].strip()
     if not g:
         reg = rpgpaths.load_json(os.path.join(rpgpaths.SAVE_DIR, "characters.json"), {}) or {}
         rec = reg.get(key) or next((r for r in reg.values() if isinstance(r, dict)
@@ -443,7 +457,7 @@ def tab_action(v, scene, actions, narration, image=None, urls=None):
         label = a.get("label") or a.get("event") or "?"
         event = a.get("event") or label.lower().replace(" ", "_")
         variant = a.get("variant") or ("filled" if i == 0 else "tonal" if i == 1 else "outlined")
-        row.append(button(label, event, variant, data=a.get("data")))
+        row.append(button(label, event, variant, data={"choice": label, **(a.get("data") or {})}))
     if row:
         ch.append({"type": "column", "children": row})
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
@@ -516,7 +530,7 @@ def lite_character(v):
         rows.append([engine.skill_label(sid), str(lvl), t("stat_" + info["stat"]) + " " + signed(total)])
         if lvl < engine.SKILL_MAX and xp >= lvl + 1:
             ups.append(button(t("upgrade_to", skill=engine.skill_label(sid), lvl=lvl + 1, cost=lvl + 1),
-                              "upgrade_skill", "outlined", data={"skill": sid}, run=f'upgrade "{sid}"'))
+                              "upgrade_skill", "outlined", data={"skill": sid}, run=f'upgrade {arg(sid)}'))
     ch.append({"type": "table", "headers": [t("h_skill"), t("h_level"), t("h_roll")], "rows": rows})
     ch.append(text(t("roll_hint"), "caption", color="secondary"))
     if v["conditions"]:
@@ -544,9 +558,9 @@ def item_card(item):
         name, desc = str(item).split(" (")[0], str(item)
         itype, slot = ("consumable" if "stim" in str(item).lower() else "gear"), None
     if itype == "consumable":
-        main = button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use "{name}"')
+        main = button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use {arg(name)}')
     elif slot or itype in ("weapon", "armor"):
-        main = button(t("equip"), "equip_item", "tonal", data={"item": name}, run=f'equip "{name}"')
+        main = button(t("equip"), "equip_item", "tonal", data={"item": name}, run=f'equip {arg(name)}')
     else:
         main = button(t("item_action"), "action_with_item", "outlined", data={"item": name})
     copy = {"type": "button", "label": t("copy"), "variant": "text",
@@ -655,7 +669,7 @@ def tab_map(v):
         if targets:
             ch.append({"type": "column", "children": [
                 button(t("travel_button", name=n["name"], ticks=ticks) + (t("travel_legs", legs=legs) if legs > 1 else ""),
-                       "travel", "outlined", data={"to": n["id"]}, run=f'travel "{n["id"]}"')
+                       "travel", "outlined", data={"to": n["id"]}, run=f'travel {arg(n["id"])}')
                 for ticks, legs, n in targets]})
         else:
             ch.append(text(t("no_route"), "caption", color="secondary"))
@@ -698,7 +712,7 @@ def tab_audio():
         {"type": "divider"},
         text(t("language_line", name=i18n.name(lang)), "body"),
         text(t("change_language"), "caption"),
-        {"type": "row", "children": [button(n, "set_language", "outlined", data={"lang": c})
+        {"type": "row", "children": [button(n, "set_language", "outlined", data={"lang": c}, run=f"language {c}")
                                      for c, n in i18n.available().items() if c != lang]},
     ]
 
@@ -764,6 +778,15 @@ def parse_alert(spec):
     return alert(parts[1], parts[0], sev)
 
 
+NO_CHARACTER_NOTE = ("GM NOTE: there is NO character yet, so the scene was not used. Answer ONLY with the kai-ui "
+                     "block below; its button tells you what to run next.")
+
+
+def no_character(st):
+    """A save whose character form was never completed."""
+    return isinstance(st, dict) and not rpgpaths.has_character(st)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Kai RPG HUD generator")
     p.add_argument("--scene", default="")
@@ -785,7 +808,7 @@ def main(argv=None):
         except Exception:
             pass
         st0 = rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {}
-        if not st0.get("character_created"):
+        if no_character(st0):
             return emit(creation_form(), a.check)
         # A character exists: never offer the form (submitting it would overwrite the running game).
         who = (st0.get("player") or {}).get("name", "?") if isinstance(st0.get("player"), dict) else "?"
@@ -810,6 +833,13 @@ def main(argv=None):
     except ValueError as e:
         print(f"ERROR in --actions: {e}", file=sys.stderr)
         actions = []
+
+    if no_character(st):  # no turn without a character: the HUD would show an empty sheet (all zeros)
+        print(NO_CHARACTER_NOTE, file=sys.stderr)
+        form = creation_form()  # a repaired save or restored code is reported here too
+        form["children"][1:1] = [alert(m, t("save_guard"), "warning") for m in save_msgs] + (
+            [alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error")] if guard_findings else [])
+        return emit(form, a.check)
 
     alerts = [parse_alert(x) for x in a.alert]
     alerts += [alert(m, t("save_guard"), "warning") for m in save_msgs]
@@ -857,7 +887,8 @@ def language_picker():
     """First screen of a new game: bilingual, so everyone can read it."""
     ch = [text("🌐 " + t("lang_title", "en") + " · " + t("lang_title", "de"), "headline"),
           text(t("lang_hint", "en") + "\n" + t("lang_hint", "de"), "caption"),
-          {"type": "column", "children": [button(n, "set_language", "filled" if c == "en" else "tonal", data={"lang": c})
+          {"type": "column", "children": [button(n, "set_language", "filled" if c == "en" else "tonal", data={"lang": c},
+                                                 run=f"language {c}")
                                           for c, n in i18n.available().items()]},
           {"type": "divider"},
           {"type": "text_input", "id": "lang_other", "label": t("lang_other", "en")},
@@ -871,7 +902,7 @@ def creation_form():
     sys.path.insert(0, rpgpaths.RPG_ROOT)
     import engine
     st = rpgpaths.load_json(rpgpaths.STATE_PATH, {}) or {}
-    if not st.get("language") and not st.get("character_created"):
+    if not st.get("language") and no_character(st):
         return language_picker()
     draft = rpgpaths.load_json(engine.DRAFT_PATH, {}) or {}
     val = draft.get("values", {})
@@ -879,20 +910,21 @@ def creation_form():
     role_opts = [f"{r} – {engine.loc(d['desc'])}" for r, d in roles.items()]
     sel_role = next((o for o in role_opts if o.startswith(val.get("cc_role", "").split(" – ")[0] + " – ")), role_opts[0])
     genders = [t("male"), t("female")]
+    sel_gender = {"male": genders[0], "female": genders[1]}.get(engine.gender_from(val.get("cc_gender")), genders[0])
     ch = [text(t("new_character"), "headline")]
-    if draft.get("errors"):
+    if draft.get("errors") and any(val.values()):  # an empty draft is the GM's mistake, not the player's
         ch.append(alert(" ".join(draft["errors"]), t("fix_errors"), "error"))
     ids = ["cc_name", "cc_handle", "cc_gender", "cc_role"] + ["cc_" + k for k in engine.STATS] + ["cc_look"]
     ch.append({"type": "card", "children": [
         {"type": "text_input", "id": "cc_name", "label": t("f_name"), "value": val.get("cc_name", "")},
         {"type": "text_input", "id": "cc_handle", "label": t("f_handle"), "value": val.get("cc_handle", "")},
         {"type": "radio_group", "id": "cc_gender", "label": t("f_gender"), "options": genders,
-         "selected": val.get("cc_gender") if val.get("cc_gender") in genders else genders[0]},
+         "selected": sel_gender},
         {"type": "select", "id": "cc_role", "label": t("f_role"), "options": role_opts, "selected": sel_role},
     ]})
     sliders = [text(t("stats_title"), "title"),
                alert(t("stats_hint", total=engine.STAT_POINTS), t("stats_points"), "info")]
-    start = dict(zip(engine.STATS, (1, 1, 1, 1, 0)))  # sums to STAT_POINTS
+    start = engine.STAT_START
     for k in engine.STATS:
         sliders.append({"type": "slider", "id": "cc_" + k, "label": t("stat_" + k) + " · " + t("stat_" + k + "_hint"),
                         "min": engine.STAT_MIN, "max": engine.STAT_MAX, "step": 1,

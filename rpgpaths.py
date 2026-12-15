@@ -65,7 +65,7 @@ def load_json(path, default=None):
     try:
         with open(path, "r", encoding="utf-8") as f:
             raw = f.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # a model saved it in another encoding / cut a character in half
         return default
     for candidate in (raw, _lenient(raw)):
         try:
@@ -73,6 +73,29 @@ def load_json(path, default=None):
         except ValueError:
             continue
     return default
+
+
+def number(v):
+    """First number in a text -> float | None. '1.200 Cr' / '1,200' -> 1200, '5,5' / '5.5' -> 5.5, '−50' -> -50."""
+    m = re.search(r"[-+]?\s*\d+(?:[.,]\d+)*", str(v if v is not None else "").replace("\u2212", "-"))
+    if not m:
+        return None
+    txt = re.sub(r"\s", "", m.group(0))
+    # groups of exactly three digits are thousands (1.200 / 1,200,000), anything else is a decimal part
+    txt = re.sub(r"^([-+]?[1-9]\d{0,2})((?:[.,]\d{3})+)(?!\d)",
+                 lambda g: g.group(1) + re.sub(r"[.,]", "", g.group(2)), txt)
+    parts = re.split(r"[.,]", txt)
+    return float(".".join(parts[:2]))
+
+
+def has_character(state):
+    """Is a game running in this save? Saves from before the flag existed count as running."""
+    if not isinstance(state, dict):
+        return False
+    flag = state.get("character_created")
+    if flag is None:
+        return bool(state.get("player")) or "hp" in state or "name" in state
+    return bool(flag)
 
 
 def save_json(path, data):

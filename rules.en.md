@@ -44,5 +44,5 @@ Netrunner, Solo, Techie, Medtech, Fixer, Nomad. Each brings skills, gear, credit
 1 XP for a finished job, 2 for a big one. Raising a skill to level N costs N XP (`engine.py upgrade "<skill>"`).
 
 ## 9. Time and travel
-- Each road costs 2 ticks on foot, 1 tick by vehicle. Something may happen on the way (2d6, more often in dangerous areas).
+- Each road costs 2 ticks on foot, 1 tick by vehicle (1 tick = 30 minutes). Something may happen on the way (2d6, more often in dangerous areas).
 - An event interrupts the trip. The player is never moved automatically.

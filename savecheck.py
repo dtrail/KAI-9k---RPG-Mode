@@ -30,16 +30,8 @@ def _num(v, default=None):
         return int(v)
     if isinstance(v, (int, float)):
         return v
-    m = re.search(r"[-+]?\d+(?:[.,]\d+)*", str(v))
-    if not m:
-        return default
-    t = m.group(0).lstrip("+")
-    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):  # German thousands: 1.200
-        t = t.replace(".", "")
-    t = t.replace(",", ".")
-    try:
-        f = float(t)
-    except ValueError:
+    f = rpgpaths.number(v)
+    if f is None:
         return default
     return int(f) if f.is_integer() else f
 
@@ -65,12 +57,12 @@ def backup(state):
         os.remove(old)
 
 
-def restore_latest():
+def restore_latest(need_character=False):
     for path in reversed(_backups()):
         try:
             with open(path, encoding="utf-8") as f:
                 state = json.load(f)
-            if isinstance(state, dict):
+            if isinstance(state, dict) and (not need_character or rpgpaths.has_character(state)):
                 return state, os.path.basename(path)
         except ValueError:
             continue
@@ -127,10 +119,21 @@ def repair(state):
     m = state.get("map")
     if isinstance(m, dict):
         nodes = m.get("nodes") or []
-        good = [n for n in nodes if isinstance(n, dict) and n.get("id")]
+        good = [n for n in nodes if isinstance(n, dict) and n.get("id") and isinstance(n["id"], (str, int))]
         if len(good) != len(nodes):
             fixes.append(i18n.t("sc_nodes", lang, n=len(nodes) - len(good)))
             m["nodes"] = good
+        for n in good:  # places the GM added by hand: one missing field must not cost the player the HUD
+            bad = [] if str(n.get("name") or "").strip() else ["name"]
+            if bad:
+                n["name"] = str(n["id"])
+            for axis in ("x", "y"):
+                if isinstance(n.get(axis), bool) or not isinstance(n.get(axis), (int, float)):
+                    num = rpgpaths.number(n.get(axis))
+                    n[axis] = 50 if num is None else num
+                    bad.append(axis)
+            if bad:
+                fixes.append(f"map {n['id']}: {', '.join(bad)}")
         ids = {n["id"] for n in good}
         edges = m.get("edges") or []
         ok = [e for e in edges if isinstance(e, list) and len(e) == 2 and e[0] in ids and e[1] in ids]
@@ -162,7 +165,12 @@ def check(path=None):
         broken = os.path.join(BACKUP_DIR, f"broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
         shutil.copyfile(path, broken)
         lang = state.get("language")
-        rpgpaths.ensure_save_dir("neon_ash", lang or "en", overwrite=True)
+        saved, name = restore_latest(need_character=True)
+        if saved:  # a game was running: bring it back instead of starting over
+            rpgpaths.save_json(path, saved)
+            return saved, [i18n.t("sc_restored", i18n.current(saved), name=name, broken=os.path.basename(broken))]
+        os.remove(path)  # only the state is rebuilt; log.md and rules.md stay
+        rpgpaths.ensure_save_dir("neon_ash", lang or "en")
         state = rpgpaths.load_json(path)
         if lang:
             state["language"] = lang

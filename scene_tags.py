@@ -17,7 +17,8 @@ TAG_RE = re.compile(r"^\s*\[([^\]\n]{1,80})\]\s*:\s*", re.MULTILINE)
 NARRATOR_ALIASES = {"narrator", "erzähler", "erzaehler", "erzählerin", "gm", "spielleiter",
                     "narrador", "narradora", "narrateur", "narratrice", "narratore", "narratrice"}
 INLINE_TAG_RE = re.compile(r"(?<=\S)[ \t]+(?=\[[^\]\n]{1,80}\][ \t]*:)")
-FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+FENCE_RE = re.compile(r"```\s*(?:kai-ui|json)\b.*?```", re.DOTALL)  # a copied HUD is never story
+FENCE_LINE_RE = re.compile(r"^\s*```[\w-]*\s*$", re.MULTILINE)     # a fence around the scene: keep the scene
 QUOTES = ('"', "„", "“", "»", "«", "‚", "'")
 
 
@@ -26,11 +27,20 @@ def _is_narrator(tag):
 
 
 def _clean(text):
-    text = FENCE_RE.sub("", text)
+    text = FENCE_LINE_RE.sub("", FENCE_RE.sub("", text))
     text = re.sub(r"(\*\*|__|\*|`)", "", text)
     # a tag in the middle of a line ('Er dreht sich um. [Dex|m]: "Was?"') starts its own line
     text = INLINE_TAG_RE.sub("\n", text)
     return text.strip()
+
+
+def _quote_open(s):
+    """Has the text an opening quote mark that is not closed yet?"""
+    if s.count('"') % 2:
+        return True
+    if "„" in s:
+        return s.count("„") > s.count("“") + s.count("”") + s.count('"')
+    return s.count("“") > s.count("”") or s.count("«") != s.count("»")
 
 
 def parse_segments(text):
@@ -63,9 +73,11 @@ def parse_segments(text):
             if current != "Narrator" and lines[0].startswith(QUOTES):
                 # Quoted NPC speech: a following unquoted line is narration
                 # ('"Hallo." \n Sie geht.'), not the NPC talking on.
+                # A quote that is still open goes on in the next line (if it is closed at all).
                 spoken = [lines[0]]
                 for j, ln in enumerate(lines[1:], 1):
-                    if ln.startswith(QUOTES):
+                    if ln.startswith(QUOTES) or (_quote_open("\n".join(spoken)) and any(
+                            not _quote_open("\n".join(spoken + lines[j:k])) for k in range(j + 1, len(lines) + 1))):
                         spoken.append(ln)
                         continue
                     segments.append((current, "\n".join(spoken)))

@@ -46,7 +46,8 @@ def is_runtime():
 
 
 def git(*args, check=False):
-    res = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, timeout=30)
+    res = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=30)
     if check and res.returncode != 0:
         raise RuntimeError(res.stderr.strip())
     return res
@@ -101,20 +102,20 @@ def check(repair=True):
             _log(f"reset local commits to upstream, patches in {d}")
 
     # 2) modified / deleted / new files
-    status = git("status", "--porcelain", "--untracked-files=all")
-    lines = [ln for ln in status.stdout.splitlines() if ln.strip()]
+    status = git("status", "--porcelain", "--untracked-files=all", "-z")  # -z: names unquoted (umlauts, spaces)
+    lines = [ln for ln in status.stdout.split("\0") if ln.strip()]
     if lines:
         findings.append(f"{len(lines)} changed/new file(s): " + ", ".join(ln[3:] for ln in lines[:5])
                         + (" …" if len(lines) > 5 else ""))
         if repair:
             d = _archive_dir()
             with open(os.path.join(d, "status.txt"), "w", encoding="utf-8") as f:
-                f.write(status.stdout)
+                f.write("\n".join(lines) + "\n")
             with open(os.path.join(d, "changes.diff"), "w", encoding="utf-8") as f:
                 f.write(git("diff", "HEAD").stdout)
             for ln in lines:
                 if ln.startswith("??"):
-                    rel = ln[3:].strip('"')
+                    rel = ln[3:]
                     src = os.path.join(REPO, rel)
                     if os.path.isfile(src):
                         dst = os.path.join(d, "untracked", rel)

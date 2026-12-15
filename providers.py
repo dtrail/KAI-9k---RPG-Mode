@@ -30,6 +30,7 @@ import urllib.request
 import wave
 from urllib.parse import quote, urlencode
 
+import i18n
 import rpgpaths
 
 TTS_DIR = os.path.join(rpgpaths.SAVE_DIR, "tts")
@@ -84,7 +85,8 @@ def neural_voices(engine, lang="de"):
             cat = {k: d for k, d in json.load(f).items() if not k.startswith("_")}
     except (OSError, ValueError):
         cat = {}
-    v = {name: g for loc, d in cat.items() if loc.split("-")[0] == lang for name, g in d.items()}
+    prefix = i18n.locale(lang).split("-")[0]  # "no" is stored as nb-NO
+    v = {name: g for loc, d in cat.items() if loc.split("-")[0] == prefix for name, g in d.items()}
     return v or {name: g for d in cat.values() for name, g in d.items() if "Multilingual" in name}
 
 
@@ -94,7 +96,8 @@ def narrator_voice(engine, lang, gender):
         return NARRATOR_VOICES[lang][1 if gender == "female" else 0]
     pool = neural_voices(engine, lang)
     want = "female" if gender == "female" else "male"
-    return next((v for v in sorted(pool) if pool[v] == want), None) or (sorted(pool)[0] if pool else None)
+    order = sorted(pool, key=lambda v: (not v.startswith(i18n.locale(lang)), v))
+    return next((v for v in order if pool[v] == want), None) or (order[0] if order else None)
 
 
 # ---------------------------------------------------------------------------

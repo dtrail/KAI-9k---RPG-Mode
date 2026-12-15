@@ -174,7 +174,7 @@ class ServerTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         import server
         cls.server = server
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, base_url="http://127.0.0.1:8000")
 
     def setUp(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, STATE)
@@ -202,7 +202,74 @@ class ServerTests(unittest.TestCase):
     def test_settings_keep_keys(self):
         self.client.post("/api/settings", json={"gemini_api_key": "", "tts_engine": "elevenlabs"})
         s = self.client.get("/api/settings").json()
-        self.assertEqual((s["gemini_api_key"], s["tts_engine"]), ("g-key", "elevenlabs"))
+        self.assertEqual((s["gemini_api_key"], s["tts_engine"]), ("", "elevenlabs"))  # keys never leave the server
+        self.assertIn("gemini_api_key", s["stored_keys"])
+        self.assertNotIn("g-key", json.dumps(s))
+        self.assertEqual(rpgpaths.load_json(rpgpaths.SETTINGS_PATH)["gemini_api_key"], "g-key")
+
+    def test_only_this_device_may_use_the_server(self):
+        self.assertEqual(self.client.get("/api/settings", headers={"host": "evil.example:8000"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/toggle_pause", headers={"origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(self.client.get("/api/state", headers={"origin": "http://127.0.0.1:8000"}).status_code, 200)
+
+    def test_model_list_keeps_settings_saved_meanwhile_and_the_last_good_list(self):
+        def slow(key):
+            self.client.post("/api/settings", json={"azure_api_key": "typed-meanwhile"})
+            return ["gemini-9-tts"]
+        with mock.patch.object(self.server, "list_gemini_tts_models", side_effect=slow), \
+                mock.patch.object(self.server, "list_elevenlabs_models", return_value=["eleven_x"]):
+            self.client.get("/api/models")
+        err = self.server.HTTPException(status_code=502, detail="offline")
+        with mock.patch.object(self.server, "list_gemini_tts_models", side_effect=err), \
+                mock.patch.object(self.server, "list_elevenlabs_models", side_effect=err):
+            self.assertIn("gemini-9-tts", self.client.get("/api/models").json()["gemini"])
+        s = rpgpaths.load_json(rpgpaths.SETTINGS_PATH)
+        self.assertEqual((s["azure_api_key"], s["available_gemini_models"], s["available_eleven_models"]),
+                         ("typed-meanwhile", ["gemini-9-tts"], ["eleven_x"]))
+
+    def test_reroll_gives_another_voice_of_the_same_gender(self):
+        genders = {v["voice_id"]: v["gender"] for v in self.server.ELEVENLABS_FALLBACK_VOICES}
+        old = self.client.get("/api/characters").json()["dex"]["resolved_elevenlabs_voice"]
+        for _ in range(5):
+            self.client.post("/api/characters/reset_voices", json={"key": "dex"})
+            new = self.client.get("/api/characters").json()["dex"]["resolved_elevenlabs_voice"]
+            self.assertNotEqual(new, old)
+            self.assertEqual(genders[new], "male")
+            old = new
+
+    def test_empty_style_field_keeps_the_style(self):
+        self.client.post("/api/characters", json={"name": "Ada", "style": "calm"})
+        self.client.post("/api/characters", json={"name": "Ada", "gender": "female", "style": ""})
+        ada = self.client.get("/api/characters").json()["ada"]
+        self.assertEqual((ada["style"], ada["gender"]), ("calm", "female"))
+
+    def test_broken_character_registry_is_kept_as_a_copy(self):
+        with open(rpgpaths.CHARACTERS_PATH, "w", encoding="utf-8") as f:
+            f.write('{"mira": {"gender": "female"}}}')
+        self.server.load_characters()
+        copies = [f for f in os.listdir(SAVE) if f.startswith("characters.json.broken-")]
+        self.assertTrue(copies)
+        with open(os.path.join(SAVE, copies[0]), encoding="utf-8") as f:
+            self.assertIn("mira", f.read())
+
+    def test_silent_lines_are_skipped(self):
+        sent = []
+        with mock.patch.object(self.server, "call_elevenlabs_tts", side_effect=lambda t, *a: sent.append(t) or b"x"):
+            self.server.synthesize_segments([("mira", "Mira", "f", "", '"…"'), ("gm", "Narrator", "", "", "Привет.")],
+                                            "elevenlabs", {"elevenlabs_api_key": "k"}, self.server.load_characters(), {})
+        self.assertEqual(sent, ["Привет."])
+
+    def test_elevenlabs_voices_follow_all_pages(self):
+        pages = [{"voices": [{"voice_id": "a"}], "has_more": True, "next_page_token": "t/2"},
+                 {"voices": [{"voice_id": "b"}], "has_more": False}]
+        urls = []
+        with mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout: urls.append(req.full_url) or io.BytesIO(
+                json.dumps(pages[len(urls) - 1]).encode())):
+            self.assertEqual([v["voice_id"] for v in self.server.fetch_elevenlabs_voices("k")], ["a", "b"])
+        self.assertIn("next_page_token=t%2F2", urls[1])
+
+    def test_v3_gets_only_valid_settings(self):
+        self.assertEqual(self.server._eleven_settings({"stability": 0.64, "speed": 1.02}, "eleven_v3"), {"stability": 0.5})
 
     def test_gemini_scene_request_and_wav(self):
         sent = []
@@ -586,7 +653,7 @@ class ProviderTests(unittest.TestCase):
         import server
         import providers
         cls.server, cls.providers = server, providers
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, base_url="http://127.0.0.1:8000")
 
     def setUp(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
@@ -681,7 +748,7 @@ class SaveGuardTests(unittest.TestCase):
         self.assertIn("Save missing", json.dumps(ui, ensure_ascii=False))  # no save -> English
         with mock.patch.object(hud, "build_hud", side_effect=KeyError("boom")), \
                 mock.patch("sys.stdout", io.StringIO()) as o:
-            rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+            rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
             hud.main(["--scene", "y"])
         self.assertIn("Notfall-HUD", o.getvalue())  # German save
 
@@ -734,7 +801,7 @@ class ImageLibraryTests(unittest.TestCase):
         import server
         import providers
         cls.providers = providers
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, base_url="http://127.0.0.1:8000")
 
     def test_subject_painted_once_and_reused(self):
         shutil.rmtree(self.providers.IMAGE_DIR, ignore_errors=True)
@@ -898,7 +965,7 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertEqual(br.parentNode.tagName, "voice")
 
     def test_hud_survives_odd_location_and_map(self):
-        st = red_state()
+        st = lite_state()
         st["location"]["notes"] = ["verregnet", "Polizei"]
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         rpgpaths.save_json(rpgpaths.SETTINGS_PATH, {"images_enabled": True, "image_engine": "pollinations"})
@@ -1270,8 +1337,8 @@ class TurnReminderTests(unittest.TestCase):
         b = hud.button("Go", "free_action", collect=["free_action"])
         self.assertEqual(b["action"]["data"]["gm"], hud.GM_REMINDER)
         self.assertIn("turn.py", hud.GM_REMINDER)
-        for ev in ("set_language", "create_character"):  # passed to engine.py verbatim
-            self.assertNotIn("gm", hud.button("x", ev)["action"]["data"])
+        for ev, cmd in (("set_language", "engine.py language"), ("create_character", "engine.py create")):
+            self.assertIn(cmd, hud.button("x", ev)["action"]["data"]["gm"])
 
 
 class ExistingCharacterTests(unittest.TestCase):
@@ -1371,7 +1438,313 @@ class TurnScriptTests(unittest.TestCase):
         self.assertNotIn("hud.py --narration", soul)
 
 
+class NoCharacterTests(unittest.TestCase):
+    """2026-12-15: the GM made up its own form, `create` failed and the game ran on with an all-zero sheet."""
+
+    def setUp(self):
+        import engine
+        self.engine = engine
+        for f in (rpgpaths.LOG_PATH, rpgpaths.LATEST_SCENE_PATH, engine.DRAFT_PATH, hud.VISUALS_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state("de"))
+
+    def run_engine(self, *args):
+        with mock.patch("sys.stdout", io.StringIO()) as o:
+            self.engine.main(list(args))
+        return o.getvalue()
+
+    def test_turn_without_character_shows_the_form_and_stores_nothing(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "turn.py")], input=TurnScriptTests.SCENE,
+                           capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("NO character yet", r.stderr)
+        for want in ("cc_name", "cc_BODY", "cc_look"):
+            self.assertIn(want, r.stdout)
+        self.assertNotIn("Regen trommelt", r.stdout)
+        self.assertFalse(os.path.exists(rpgpaths.LATEST_SCENE_PATH))
+        self.assertFalse(os.path.exists(rpgpaths.LOG_PATH))
+
+    def test_every_setup_step_prints_the_next_screen(self):
+        self.assertIn("lang_other", self.run_engine("newgame"))
+        out = self.run_engine("language", "Responded with: action: set_language, lang: de, gm: "
+                              + hud.FORM_REMINDERS["set_language"])
+        self.assertIn("cc_BODY", out)
+        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=0).replace(
+            "create_character,", "create_character, gm: " + hud.FORM_REMINDERS["create_character"] + ","))
+        self.assertIn("CREATED: Vex", out)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["stats"]["TECH"], 2)
+
+    def test_made_up_form_is_refused_but_prefills_the_real_one(self):
+        for raw in ("Responded with: name: Godis, gender: m, role: Netrunner, look: dark hair, black coat",
+                    '{"name": "Godis", "gender": "m", "role": "Netrunner", "look": "dark hair, black coat"}'):
+            out = self.run_engine("create", raw)
+            self.assertIn("NOT CREATED", out)
+            self.assertFalse(rpgpaths.load_json(rpgpaths.STATE_PATH)["character_created"])
+            form = json.dumps(hud.creation_form(), ensure_ascii=False)
+            self.assertIn('"value": "Godis"', form)
+            self.assertIn('"value": "dark hair, black coat"', form)
+            self.assertIn('"selected": "männlich"', form)
+            self.assertIn('"selected": "Netrunner', form)
+
+    def test_create_without_language_gets_the_picker(self):
+        st = red_state("de")
+        del st["language"]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=0))
+        self.assertIn("NOT CREATED", out)
+        self.assertIn("lang_other", out)
+
+
+class PlayerVoiceTests(unittest.TestCase):
+    def setUp(self):
+        import server
+        self.server = server
+        if os.path.exists(rpgpaths.CHARACTERS_PATH):
+            os.remove(rpgpaths.CHARACTERS_PATH)
+
+    tearDown = setUp
+
+    def voice_gender(self, key, sett, hint=""):
+        s = self.server
+        chars = s.load_characters()
+        rec = s.resolve_character(key, key, hint, None, sett, chars)
+        vid = s.assign_voice(key, rec["gender"], "elevenlabs", sett, chars)
+        return {v["voice_id"]: v["gender"] for v in s.ELEVENLABS_FALLBACK_VOICES}.get(
+            vid, s.ELEVENLABS_LEGACY_GENDERS.get(vid))
+
+    def test_saved_female_default_never_voices_the_male_player(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state() | {"character_created": False})
+        old = {"elevenlabs_voices": {"godis": "AZnzlk1XvdvUeBnXmlld"}}  # as saved by earlier versions
+        self.assertEqual(self.voice_gender("godis", old, "m"), "male")
+        self.assertEqual(self.voice_gender("godis", {"elevenlabs_voices": self.server.DEFAULT_SETTINGS["elevenlabs_voices"]}), "male")
+
+    def test_first_name_tag_is_the_player_too(self):
+        st = lite_state()
+        st["player"].update(name="Johnny Silver", handle="", gender="male")
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        self.assertEqual(self.voice_gender("johnny", {}), "male")
+        self.assertEqual(self.voice_gender("johnny_silver", {}, "f"), "male")
+
+    def test_player_gender_comes_from_the_form(self):
+        for gender in ("male", "female"):
+            for name in ("Vex", "Godis"):
+                st = lite_state()
+                st["player"].update(name=name, gender=gender)
+                rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+                self.assertEqual(self.voice_gender(name.lower(), {}, "f" if gender == "male" else "m"), gender)
+
+
+class ReviewRound2Tests(unittest.TestCase):
+    """Full review 2026-12-15: lost games, wrong numbers, sloppy scene formats, other scripts."""
+
+    def setUp(self):
+        import engine
+        self.engine = engine
+        for f in (engine.DRAFT_PATH, rpgpaths.LATEST_SCENE_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+        shutil.rmtree(os.path.join(SAVE, "backups"), ignore_errors=True)
+        rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
+
+    def run_engine(self, *args):
+        with mock.patch("sys.stdout", io.StringIO()) as o, mock.patch("sys.stderr", io.StringIO()):
+            self.engine.main(list(args))
+        return o.getvalue()
+
+    def run_hud(self, *args):
+        with mock.patch("sys.stdout", io.StringIO()) as o, mock.patch("sys.stderr", io.StringIO()):
+            hud.main(list(args))
+        return o.getvalue()
+
+    def st(self):
+        return rpgpaths.load_json(rpgpaths.STATE_PATH)
+
+    # --- a running game is never lost
+    def test_language_switch_keeps_saves_without_the_flag(self):
+        st = lite_state()
+        del st["character_created"]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        self.run_engine("language", "en")
+        self.assertEqual((self.st()["player"]["name"], self.st()["language"]), ("Vex", "en"))
+
+    def test_language_switch_in_game_prints_a_hud(self):
+        out = self.run_engine("language", "en")
+        self.assertIn("```kai-ui", out)
+        self.assertNotIn("cc_name", out)
+
+    def test_create_never_replaces_a_running_game(self):
+        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=0).replace("Vex", "Other"))
+        self.assertIn("already exists", out)
+        self.assertEqual(self.st()["player"]["credits"], 500)
+
+    def test_gutted_or_damaged_save_comes_back_from_the_backup(self):
+        import savecheck
+        savecheck.check()
+        for broken in (b'{"language": "en"}', b'{"player": {"name": "V', b'{"player": {"name": "J\xfcrg"}}'):
+            for action in (lambda: self.run_hud("--scene", "x"), lambda: self.run_engine("language", "de"),
+                           lambda: self.run_engine("status")):
+                with open(rpgpaths.STATE_PATH, "wb") as f:
+                    f.write(broken)
+                action()
+                self.run_hud("--scene", "x")
+                self.assertEqual(self.st()["player"]["name"], "Vex", broken)
+
+    def test_lost_game_without_backup_is_explained(self):
+        with open(rpgpaths.LOG_PATH, "w", encoding="utf-8") as f:
+            f.write("my story")
+        rpgpaths.save_json(rpgpaths.STATE_PATH, {"language": "en"})
+        self.assertIn("backups/broken-", self.run_hud("--scene", "x"))
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "my story")
+
+    def test_custom_world_survives_the_language_choice(self):
+        self.run_engine("newgame", "empty_world")
+        st = self.st() | {"campaign": "My World"}
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        self.run_engine("language", "de")
+        self.assertEqual((self.st()["campaign"], self.st()["language"]), ("My World", "de"))
+        self.run_engine("newgame", "empty_world")
+        self.run_engine("language", "de")
+        self.assertEqual(self.st()["campaign"], "World Name")
+
+    # --- numbers
+    def test_numbers(self):
+        for raw, want in (("-50.00", -50), ("2.0", 2), ("1.200 Cr", 1200), ("1,200", 1200), ("−50", -50), ("DV13", 13)):
+            self.assertEqual(self.engine._int(raw), want, raw)
+        import savecheck
+        self.assertEqual((savecheck._num("1,200 Cr"), savecheck._num("5,5")), (1200, 5.5))
+
+    def test_dice(self):
+        self.assertEqual(self.engine.parse_dice("2W6+1d4+2"), ([(2, 6), (1, 4)], 2))
+        self.assertEqual(self.engine.parse_dice("3d6 fire"), ([(3, 6)], 0))
+        before = self.st()
+        for args in (("damage", "much"), ("roll", "1d0"), ("roll", "99999999d6"), ("heal", "-5"),
+                     ("item", "add", "Gun", "--damage", "lots")):
+            self.assertIn("INVALID DICE", self.run_engine(*args))
+        for args in (("credits", "abc"), ("xp", "-5"), ("xp", "abc"), ("item", "remove", "Stimpack", "99")):
+            self.assertIn("Nothing changed", self.run_engine(*args))
+        self.assertEqual(self.st(), before)
+
+    def test_signed_number_is_a_modifier(self):
+        out = self.run_engine("check", "Hacking", "+2")
+        self.assertIn("mod +2", out)
+        self.assertNotIn("vs DV 2", out)
+        out = self.run_engine("check", "Hacking", "-1", "DV13")
+        self.assertIn("mod -1", out)
+
+    def test_balance_always_spends_all_points(self):
+        import itertools
+        for combo in itertools.product((-1, 0, 3), repeat=5):
+            got = self.engine.balance_stats(dict(zip(self.engine.STATS, combo)))
+            self.assertEqual(sum(got.values()), 4, combo)
+            self.assertTrue(all(-1 <= v <= 3 for v in got.values()))
+
+    def test_item_quantity_and_melee(self):
+        st = self.st()
+        st["player"]["hp"] = 1
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        with mock.patch("random.randint", return_value=2):
+            self.run_engine("item", "use", "Stimpack", "2")
+        self.assertEqual(self.st()["player"]["hp"], 5)
+        self.assertNotIn("Stimpack", [i["name"] for i in self.st()["player"]["inventory"]])
+        self.assertIn("rolls Melee", self.run_engine("item", "add", "Katana", "--damage", "2d6"))
+        self.assertIn("rolls Shooting", self.run_engine("item", "add", "Combat rifle", "--damage", "2d6"))
+        self.assertIn("rolls Melee", self.run_engine("item", "add", "Stab", "--damage", "1d6", "--skill", "Nahkampf"))
+
+    def test_travel_moves_the_clock_and_marks_places(self):
+        with mock.patch.object(self.engine, "travel_event", return_value=(None, "x")):
+            self.run_engine("travel", "datenfluss")
+        self.assertEqual(self.st()["world_time"], "2089-11-14 09:00")
+        st = {"world_time": "Day 1, 23:30", "world_tick": 0}
+        self.engine.advance(st, 2)
+        self.assertEqual(st["world_time"], "Day 2, 00:30")
+        st = self.st()
+        st["location"] = {"name": "road", "node": None, "between": ["datenfluss", "markt"]}
+        for n in st["map"]["nodes"]:
+            n["visited"], n["discovered"] = False, True
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        self.run_engine("travel", "markt")
+        self.assertTrue(next(n for n in self.st()["map"]["nodes"] if n["id"] == "markt")["visited"])
+
+    # --- form, buttons, map
+    def test_form_needs_five_numbers(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        out = self.run_engine("create", "name: Godis, gender: m, role: Netrunner, body: slim, ref: 1, tech: 1, mind: 1, pres: 0")
+        self.assertIn("NOT CREATED", out)
+
+    def test_shell_characters_survive(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        raw = CharacterCreationTests.FORM.format(body=0).replace("Glitch", '$hade `x` "Q"')
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "engine.py"), "create"], input=raw,
+                           capture_output=True, text=True, env=dict(os.environ))
+        self.assertIn("CREATED", r.stdout)
+        self.assertEqual(self.st()["player"]["handle"], '$hade `x` "Q"')
+        import shlex
+        for name in ('Deck "Nova"', "$5 chip", "it's", "Light pistol"):
+            card = hud.item_card({"name": name, "type": "weapon"})
+            run = card["children"][1]["children"][0]["action"]["data"]["run"]
+            self.assertEqual(shlex.split(run)[-1], name)
+
+    def test_incomplete_map_place_is_repaired(self):
+        st = self.st()
+        st["map"]["nodes"].append({"id": "x1", "discovered": True, "x": "12"})
+        st["map"]["edges"].append(["kiosk", "x1"])
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        out = self.run_hud("--scene", "x")
+        self.assertEqual(len(json.loads(out.split("\n")[1])["children"][-1]["tabs"]), 6)
+
+    def test_map_version_knows_the_road(self):
+        import mapview
+        a, b = self.st(), self.st()
+        a["location"] = {"name": "r", "node": None, "between": ["safehouse", "datenfluss"]}
+        b["location"] = {"name": "r", "node": None, "between": ["safehouse", "kiosk"]}
+        self.assertNotEqual(mapview.version(a), mapview.version(b))
+
+    # --- scene formats and scripts
+    def test_sloppy_actions_never_end_up_in_the_story(self):
+        import turn
+        for block in ("**ACTIONS:** Fight | Run", "- ACTIONS: Fight | Run", "AKTIONEN: Fight | Run",
+                      "ACTIONS:\n1. Fight\n2. Run", "**ACTIONS:**\n\n- **Fight**\n- Run", "ACTIONS:\nFight | Run"):
+            scene, opts = turn.parse(f"[Narrator]: Rain.\n{block}\nLOG: x")
+            self.assertEqual(scene, "[Narrator]: Rain.", block)
+            acts = json.loads(turn.build_args(scene, opts)[3])
+            self.assertEqual([a["label"] for a in acts], ["Fight", "Run"], block)
+
+    def test_fenced_scene_is_kept_and_copied_hud_dropped(self):
+        self.assertEqual(scene_tags.parse_segments("```\n[Narrator]: Rain.\n```"), [("Narrator", "Rain.")])
+        self.assertEqual(scene_tags.parse_segments('```kai-ui\n{"a": 1}\n```\n[Narrator]: Rain.'), [("Narrator", "Rain.")])
+
+    def test_quote_over_two_lines_stays_with_the_speaker(self):
+        for a, b in (('"', '"'), ("„", "“"), ("“", "”"), ("»", "«")):
+            self.assertEqual(scene_tags.parse_segments(f"[Mira]: {a}Sit.\nWe talk.{b}\nShe nods."),
+                             [("Mira", f"{a}Sit.\nWe talk.{b}"), ("Narrator", "She nods.")])
+        self.assertEqual(scene_tags.parse_segments('[Mira]: "Sit.\nShe nods.')[1][0], "Narrator")  # never closed
+
+    def test_other_scripts_keep_people_and_buttons_apart(self):
+        import server
+        import turn
+        self.assertNotEqual(hud.subject_key("Михаил"), hud.subject_key("Анна"))
+        self.assertNotEqual(server.speaker_key_from_name("Михаил"), server.speaker_key_from_name("Анна"))
+        self.assertNotEqual(turn.slug("Атаковать"), turn.slug("Бежать"))
+        ui = json.dumps(hud.build_hud(self.st(), "x", [{"label": "Бежать", "event": "e"}]), ensure_ascii=False)
+        self.assertIn('"choice": "Бежать"', ui)
+
+    def test_player_portrait_follows_the_form_not_the_tag(self):
+        self.assertEqual(hud.known_gender("vex", "Vex", ["Vex", "m"], {"gender": "female"}), "woman")
+
+    def test_voices_by_locale(self):
+        import providers
+        self.assertTrue(all(v.startswith("nb-NO") for v in providers.neural_voices("edge", "no")))
+        self.assertTrue(providers.narrator_voice("edge", "es", "female").startswith("es-ES"))
+        import local_tts
+        self.assertEqual(local_tts.resample([], 0.7), [])
+
+
 class GuttedSaveTests(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(os.path.join(SAVE, "backups"), ignore_errors=True)  # no earlier game to restore
+
     def test_model_overwrote_save_with_language_only(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, {"language": "en"})
         with mock.patch("sys.stdout", io.StringIO()) as o:

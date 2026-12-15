@@ -176,7 +176,9 @@ function fillSelect(id, models, selected) {
 
 async function loadModels(fromApi) {
     let st = document.getElementById('model-status');
-    let g = GEMINI_FALLBACK, e = ELEVEN_FALLBACK;
+    // built-in models + those the key offered last time, or a chosen extra model would silently be reset
+    const plus = (known, extra) => known.concat((extra || []).filter(m => !known.includes(m)));
+    let g = plus(GEMINI_FALLBACK, settingsCache.available_gemini_models), e = plus(ELEVEN_FALLBACK, settingsCache.available_eleven_models);
     if (fromApi) {
         st.innerText = T.w_loading_models;
         await saveSettings(true);
@@ -250,16 +252,18 @@ async function loadSettingsForm() {
     document.getElementById('audio-toggle').checked = !!sData.audio_enabled;
     document.getElementById('tts-engine').value = sData.tts_engine || 'gemini';
     document.getElementById('elevenlabs-sub').checked = !!sData.elevenlabs_subscription;
-    document.getElementById('gemini-key').value = sData.gemini_api_key || "";
-    document.getElementById('el-key').value = sData.elevenlabs_api_key || "";
-    document.getElementById('azure-key').value = sData.azure_api_key || "";
+    // keys stay on the server: an empty field keeps the stored key, typing replaces it
+    for (const [id, key] of [['gemini-key', 'gemini_api_key'], ['el-key', 'elevenlabs_api_key'], ['azure-key', 'azure_api_key'],
+                             ['cf-token', 'cloudflare_api_token'], ['poll-token', 'pollinations_token']]) {
+        const el = document.getElementById(id);
+        el.value = '';
+        if ((sData.stored_keys || []).includes(key)) el.placeholder = T.w_key_stored;
+    }
     document.getElementById('azure-region').value = sData.azure_region || "westeurope";
     document.getElementById('images-toggle').checked = !!sData.images_enabled;
     document.getElementById('image-engine').value = (sData.image_engine && sData.image_engine !== 'off') ? sData.image_engine : "pollinations";
     document.getElementById('image-style').value = sData.image_style || "";
     document.getElementById('cf-account').value = sData.cloudflare_account_id || "";
-    document.getElementById('cf-token').value = sData.cloudflare_api_token || "";
-    document.getElementById('poll-token').value = sData.pollinations_token || "";
     document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
     document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
     document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";

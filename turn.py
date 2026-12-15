@@ -26,21 +26,37 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rpgpaths  # noqa: E402
 
 KEYS = ("ACTIONS", "LOG", "LOOK", "PLACE", "ALERT", "TAB")
+ALIASES = {"ACTION": "ACTIONS", "AKTIONEN": "ACTIONS", "OPTIONS": "ACTIONS", "OPTIONEN": "ACTIONS"}
+MARKUP = r"[*_`#>\s]*"  # models like **ACTIONS:** or "- ACTIONS:"
+KEY_RE = re.compile(rf"\s*(?:-\s+)?{MARKUP}({'|'.join(KEYS + tuple(ALIASES))}){MARKUP}:{MARKUP}(.*)$", re.I)
+BULLET_RE = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+(.+)$")
 
 
 def parse(raw):
     scene, opts = [], {k: [] for k in KEYS}
+    in_list = False  # after an empty "ACTIONS:" the options may follow as a list
     for line in raw.splitlines():
-        m = re.match(r"\s*(ACTIONS|LOG|LOOK|PLACE|ALERT|TAB)\s*:\s*(.*)$", line, re.I)
+        m = KEY_RE.match(line)
         if m:
-            opts[m.group(1).upper()].append(m.group(2).strip())
-        else:
-            scene.append(line)
+            key, val = m.group(1).upper(), m.group(2).strip().rstrip("*_`").strip()
+            key = ALIASES.get(key, key)
+            in_list = key == "ACTIONS" and not val
+            if val:
+                opts[key].append(val)
+            continue
+        b = BULLET_RE.match(line) if in_list else None
+        if in_list and not line.strip():
+            continue
+        if b or (in_list and "|" in line and not line.lstrip().startswith("[")):
+            opts["ACTIONS"].append((b.group(1) if b else line).strip().strip("*_`").strip())
+            continue
+        in_list = False
+        scene.append(line)
     return "\n".join(scene).strip(), opts
 
 
 def slug(label):
-    s = re.sub(r"[^0-9a-zA-ZäöüÄÖÜß]+", "_", label.strip().lower()).strip("_")
+    s = re.sub(r"[\W_]+", "_", label.strip().lower()).strip("_")
     return s[:40] or "action"
 
 
@@ -76,11 +92,13 @@ def main(argv=None):
     if not scene:
         print("GM NOTE: turn.py got no scene text. Pass the scene lines ([Narrator]: …) via the heredoc or a file.",
               file=sys.stderr)
+    import hud
+    if hud.no_character(rpgpaths.load_json(rpgpaths.STATE_PATH)):
+        return hud.main([])  # shows the setup screen; nothing is logged, painted or voiced
     if opts["LOG"]:
         import engine
         for x in opts["LOG"]:
             engine.log(x)
-    import hud
     code = hud.main(build_args(scene, opts) + argv)
     if scene:  # the player has seen the waiting events in this HUD
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)

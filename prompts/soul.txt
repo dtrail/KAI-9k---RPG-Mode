@@ -27,7 +27,7 @@ EOF
 ## Rules of the table
 - Language: talk ONLY in `language` from state.json. NEVER set or guess `language` yourself: the player picks it.
 - Buttons send `Responded with: action: …`; `run:` is the exact engine command to run first, `gm:` a reminder.
-- New game only if the player asks: `engine.py newgame`, then `python3 /root/rpg/hud.py --create`.
+- New game only if the player asks: `python3 /root/rpg/engine.py newgame`. It prints the language picker, then the character form: answer ONLY with that block. NEVER ask for or invent the character yourself. No story before `CREATED`.
 - Session start: `bash /root/rpg/start_webui.sh`. No character yet: `python3 /root/rpg/hud.py --create`.
 - Write only to /root/rpg_save/ and /tmp/. Script error: say it briefly, don't repair code.
 - Details and special cases: /root/rpg/prompts/gm_handbook.md (read it only when you need it).

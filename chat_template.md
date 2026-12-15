@@ -13,10 +13,10 @@ Jede GM-Ausgabe im Kai-Chat folgt diesem Template, damit die WebUI den Text auto
 ## Rollen (Speaker-Tags)
 | Tag | Bedeutung | Gemini Default | ElevenLabs Default |
 |-----|-----------|----------------|--------------------|
-| `[Narrator]` (auch `[Erzähler]`, `[GM]`) | GM-Narration, Umwelt, Kampf | Kore (w) | 21m00Tcm4TlvDq8ikWAM (Adam, m) |
+| `[Narrator]` (auch `[Erzähler]`, `[GM]`) | GM-Narration, Umwelt, Kampf | Kore (w) | 21m00Tcm4TlvDq8ikWAM (Rachel, w) |
 | `[Dex]` | Fixer / Shop-Inhaber (männlich) | Charon | yoZ06aMxZJJ28mfd3POQ (Sam) |
 | `[Shiro]` | Ingenieur / Netrunner-Kontakt (männlich) | Schedar | VR6AewLTigWG4xSOukaG (Arnold) |
-| `[Godis]` (auch `[Player_Name]`, `[Runner]`) | Spieler-Charakter (männlich) | Puck | AZnzlk1XvdvUeBnXmlld (Domi) |
+| `[Godis]` (auch `[Player_Name]`, `[Runner]`) | Spieler-Charakter (männlich) | Puck | pNInz6obpgDQGcFmaJgB (Adam, m) |
 
 ## Neue Charaktere — so geht's
 1. **Beim ersten Auftritt das Geschlecht mitschreiben** und den Stil festlegen:

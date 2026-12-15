@@ -14,10 +14,20 @@ python3 guard.py
 
 up() { python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.5); sys.exit(s.connect_ex(('127.0.0.1', $PORT)))"; }
 
+# Only ever stop this server: after a reboot the number in webui.pid can belong to another program.
+cmdline() { tr '\0' ' ' 2>/dev/null <"/proc/$1/cmdline"; }
+is_ours() { case "$(cmdline "$1")" in *"server:app"*"--port $PORT "*) return 0 ;; esac; return 1; }
+
 if [ "$1" = "restart" ]; then
-    [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
+    for p in $(cat "$PIDFILE" 2>/dev/null) $(ls /proc 2>/dev/null | grep '^[0-9]*$'); do
+        is_ours "$p" && kill "$p" 2>/dev/null
+    done
     i=0  # wait until the old server has released the port (shutdown can take a few seconds)
     while up && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    if up; then
+        echo "Port $PORT is still in use by another program. WebUI not restarted."
+        exit 1
+    fi
 elif up; then
     echo "WebUI already running: http://127.0.0.1:$PORT/"
     exit 0
@@ -29,9 +39,11 @@ if ! python3 -c "import fastapi, uvicorn" 2>/dev/null; then
 fi
 
 nohup python3 -m uvicorn server:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
-echo $! >"$PIDFILE"
+PID=$!
+echo $PID >"$PIDFILE"
 i=0
 while [ $i -lt 20 ]; do
+    kill -0 $PID 2>/dev/null || break
     if up; then echo "WebUI started: http://127.0.0.1:$PORT/"; exit 0; fi
     sleep 0.5; i=$((i + 1))
 done

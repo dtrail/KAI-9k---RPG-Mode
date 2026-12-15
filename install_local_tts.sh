@@ -40,9 +40,9 @@ if ! python3 -c "import ensurepip" 2>/dev/null; then
   apt-get update -q >/dev/null 2>&1 || true
   apt-get install -y -q --no-install-recommends python3-venv python3-pip >/dev/null
 fi
-if [ ! -x "$VENV/bin/python" ]; then
+if ! "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then  # missing or half-created
   echo "Creating venv in $VENV ..."
-  python3 -m venv "$VENV"
+  python3 -m venv --clear "$VENV"
 fi
 echo "Installing sherpa-onnx + edge-tts (once, ~80 MB)..."
 # sherpa-onnx 2.x needs extra phoneme config for Piper voices -> stay on 1.x
@@ -56,10 +56,13 @@ for v in $VOICES; do
   dir="$MODELS/vits-piper-$stem"
   if [ -f "$dir/$stem.onnx" ]; then echo "✓ $v already installed"; continue; fi
   echo "Downloading voice $v ..."
+  rm -rf "$MODELS"/.unpack-* "$dir"
   tmp="$MODELS/$v.tar.bz2"
+  new="$MODELS/.unpack-$$"
+  mkdir -p "$new"
   curl -fsSL -o "$tmp" "$BASE/vits-piper-$stem.tar.bz2"
   # no bzip2 binary in Kai's sandbox -> unpack with Python (with path check)
-  python3 -I - "$tmp" "$MODELS" <<'EOF'
+  python3 -I - "$tmp" "$new" <<'EOF'
 import sys, tarfile, os
 src, dst = sys.argv[1], sys.argv[2]
 with tarfile.open(src, "r:bz2") as t:
@@ -68,7 +71,8 @@ with tarfile.open(src, "r:bz2") as t:
             sys.exit(f"unsafe path in archive: {m.name}")
     t.extractall(dst)
 EOF
-  rm -f "$tmp"
+  mv "$new/vits-piper-$stem" "$dir"  # only a completely unpacked voice gets its final name
+  rm -rf "$tmp" "$new"
   echo "✓ $v installed"
 done
 

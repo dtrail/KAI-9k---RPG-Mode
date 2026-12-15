@@ -44,5 +44,5 @@ Netrunner, Solo, Techie, Medtech, Fixer, Nomad. Jede bringt Fertigkeiten, Ausrü
 1 EP für einen erledigten Auftrag, 2 für einen großen. Eine Fertigkeit auf Stufe N zu heben kostet N EP (`engine.py upgrade "<Fertigkeit>"`).
 
 ## 9. Zeit und Reisen
-- Jede Strecke kostet 2 Ticks zu Fuß, 1 Tick mit Fahrzeug. Unterwegs kann etwas passieren (2W6, gefährliche Gegenden öfter).
+- Jede Strecke kostet 2 Ticks zu Fuß, 1 Tick mit Fahrzeug (1 Tick = 30 Minuten). Unterwegs kann etwas passieren (2W6, gefährliche Gegenden öfter).
 - Ein Ereignis unterbricht die Reise. Der Spieler wird nie automatisch bewegt.

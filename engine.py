@@ -8,7 +8,8 @@
     python3 /root/rpg/engine.py luck [rest]                   # spend 1 luck = reroll; rest = refill
     python3 /root/rpg/engine.py credits <+n|-n>
     python3 /root/rpg/engine.py item add "<name>" [qty] [--type weapon|armor|consumable|tool|gear]
-                               [--damage 2d6] [--armor 1] [--heal 1d6] [--bonus Skill:1] [--effect "…"] [--value n]
+                               [--damage 2d6 [--skill Melee]] [--armor 1] [--heal 1d6] [--bonus Skill:1]
+                               [--effect "…"] [--value n]
     python3 /root/rpg/engine.py item use|remove "<name>" [qty]
     python3 /root/rpg/engine.py equip "<name>"                # weapon or armor
     python3 /root/rpg/engine.py quest add "<title>" ["notes"] | done|fail "<title>" | note "<title>" "<notes>"
@@ -16,10 +17,12 @@
     python3 /root/rpg/engine.py xp <n> | upgrade "<skill>"
     python3 /root/rpg/engine.py travel "<place>" [--foot]     # ONLY on the player's own wish
     python3 /root/rpg/engine.py discover "<place>" | pause | unpause | toggle | roll <dice>
-    python3 /root/rpg/engine.py init | newgame | language <name> | create "<Responded with: …>"
+    python3 /root/rpg/engine.py init | newgame | language <name>
+    python3 /root/rpg/engine.py create <<'EOF'                # the whole answer of the character form
 
 Output is English (for the GM). Text the player sees (items, quests, travel events) uses the game language.
 """
+import datetime
 import os
 import random
 import re
@@ -39,15 +42,29 @@ DRAFT_PATH = os.path.join(rpgpaths.SAVE_DIR, "creation_draft.json")
 RULESET = "neon_ash_lite"
 STATS = ["BODY", "REF", "TECH", "MIND", "PRES"]
 STAT_MIN, STAT_MAX, STAT_POINTS = -1, 3, 4
+STAT_START = dict(zip(STATS, (1, 1, 1, 1, 0)))  # form defaults, sum = STAT_POINTS
 SKILL_MAX = 4
 LUCK_MAX = 3
 DV_GUIDE = "DV: 10 easy, 13 normal, 15 hard, 18 very hard"
 GENDERS = {"männlich": "male", "maennlich": "male", "m": "male", "male": "male",
-           "weiblich": "female", "w": "female", "f": "female", "female": "female"}
+           "weiblich": "female", "w": "female", "f": "female", "female": "female",
+           "mann": "male", "man": "male", "junge": "male", "frau": "female", "woman": "female", "mädchen": "female"}
 
 
 def load_state():
     return rpgpaths.load_json(STATE_PATH)
+
+
+def load_checked():
+    """State for commands that depend on a running game. If none is there, the save guard looks first:
+    a model may have damaged or overwritten the file, then the backup comes back."""
+    state = load_state()
+    if not rpgpaths.has_character(state) and os.path.exists(STATE_PATH):
+        import savecheck
+        state, msgs = savecheck.check()
+        if msgs:
+            print("\n".join(msgs))
+    return state
 
 
 def save_state(state):
@@ -56,14 +73,12 @@ def save_state(state):
 
 def _int(v, default=0):
     """'13', '+200', 'DV13', '200Cr', '-50 Cr', 2.0 -> int (models don't always write bare numbers)."""
-    if isinstance(v, (int, float)):
-        return int(v)
-    m = re.search(r"[+-]?\s*\d+", str(v or "").replace(".", "").replace(",", ""))
-    return int(m.group(0).replace(" ", "")) if m else default
+    n = float(v) if isinstance(v, (int, float)) else rpgpaths.number(v)
+    return default if n is None else int(n)
 
 
 def _need_state():
-    state = load_state()
+    state = load_checked()
     if not state:
         print(f"No save in {STATE_PATH}. First run: python3 {rpgpaths.RPG_ROOT}/engine.py init")
         sys.exit(1)
@@ -73,7 +88,7 @@ def _need_state():
 def _need_char():
     """State + player for commands that change the character (Neon Ash Lite saves only)."""
     state = _need_state()
-    if not state.get("character_created"):
+    if not rpgpaths.has_character(state):
         print("No character yet. Run: python3 /root/rpg/hud.py --create")
         sys.exit(1)
     if state.get("ruleset") != RULESET:
@@ -93,22 +108,39 @@ def loc(texts, lang=None):
 # --------------------------------------------------------------------------
 # Dice
 # --------------------------------------------------------------------------
+class BadDice(ValueError):
+    """Not a dice expression: the command must refuse instead of rolling something else."""
+
+
 def parse_dice(spec):
-    """'2d6+1', '2W6', '1d3', '4' -> (count, sides, bonus)."""
-    m = re.fullmatch(r"\s*(\d*)\s*[dDwW]\s*(\d+)\s*([+-]\s*\d+)?\s*", str(spec))
-    if m:
-        return int(m.group(1) or 1), int(m.group(2)), _int((m.group(3) or "0").replace(" ", ""))
-    return 0, 6, _int(spec)
+    """'2d6+1', '2W6 + 1d4', '4', '3d6 fire' -> ([(count, sides)], bonus). Anything else raises BadDice."""
+    m = re.fullmatch(r"\s*((?:\d*\s*[dDwW]\s*\d+|\d+)(?:\s*[+-]\s*(?:\d*\s*[dDwW]\s*\d+|\d+))*)(?:\s+[^\d]*)?", str(spec))
+    if not m:
+        raise BadDice(f"'{spec}' is not dice. Use e.g. 2d6, 1d6+2, 2d6+1d4 or a plain number. Nothing changed.")
+    dice, bonus = [], 0
+    for sign, term in re.findall(r"([+-]?)([\ddw]+)", re.sub(r"\s", "", m.group(1)).lower()):
+        if term.isdigit():
+            bonus += int(sign + term)
+            continue
+        n, sides = re.split("[dw]", term)
+        n, sides = int(n or 1), int(sides)
+        if sign == "-" or not 1 <= n <= 100 or not 2 <= sides <= 1000:
+            raise BadDice(f"'{spec}' can't be rolled (1-100 dice with 2-1000 sides). Nothing changed.")
+        dice.append((n, sides))
+    return dice, bonus
 
 
 def roll(spec):
     """-> (total, text) e.g. (8, '2d6 [3, 5] = 8')."""
-    n, sides, bonus = parse_dice(spec)
-    dice = [random.randint(1, sides) for _ in range(n)]
-    total = sum(dice) + bonus
-    if not n:
+    dice, bonus = parse_dice(spec)
+    total, parts = bonus, []
+    for n, sides in dice:
+        got = [random.randint(1, sides) for _ in range(n)]
+        total += sum(got)
+        parts.append(f"{n}d{sides} {got}")
+    if not dice:
         return total, str(total)
-    return total, f"{n}d{sides} {dice}" + (f" {bonus:+d}" if bonus else "") + f" = {total}"
+    return total, " + ".join(parts) + (f" {bonus:+d}" if bonus else "") + f" = {total}"
 
 
 # --------------------------------------------------------------------------
@@ -261,9 +293,10 @@ def damage(spec, ap=False):
     print(msg)
 
 
-def heal(spec):
+def heal(spec, times=1):
     state, p = _need_char()
-    amount, txt = roll(spec)
+    rolls = [roll(spec) for _ in range(times)]
+    amount, txt = sum(r[0] for r in rolls), " + ".join(r[1] for r in rolls)
     before = _int(p.get("hp"))
     p["hp"] = min(_int(p.get("max_hp")), before + max(0, amount))
     if p["hp"] > 0:
@@ -294,7 +327,10 @@ def luck(arg=None):
 # --------------------------------------------------------------------------
 def credits(delta):
     state, p = _need_char()
-    d = _int(delta)
+    d = _int(delta, None)
+    if d is None:
+        print(f"'{delta}' is not an amount. Use e.g. credits +200 or credits -50. Nothing changed.")
+        return
     have = _int(p.get("credits"))
     if have + d < 0:
         print(f"NOT ENOUGH CREDITS: has {have} Cr, needs {-d} Cr. Nothing changed.")
@@ -302,6 +338,18 @@ def credits(delta):
     p["credits"] = have + d
     save_state(state)
     print(f"CREDITS {have} {d:+d} = {p['credits']} Cr")
+
+
+MELEE_WORDS = re.compile(r"katana|messer|knife|blade|klinge|schwert|sword|machete|dolch|dagger|schläger|baton|"
+                         r"schlagstock|hammer|\b(?:axe|axt|bat|club|staff|fist|faust|spear|speer|whip)\b", re.I)
+
+
+def _weapon_skill(name, kw):
+    """--skill wins, then the type ('melee'), then the name; everything else shoots."""
+    kind, sid = resolve(kw["skill"]) if kw.get("skill") else (None, None)
+    if kind == "skill":
+        return sid
+    return "Melee" if "melee" in kw.get("type", "").lower() or MELEE_WORDS.search(name) else "Shooting"
 
 
 def _opts(args):
@@ -337,6 +385,9 @@ def item(args):
             save_state(state)
             print(f"ITEM +{qty} {same['name']} (now {same['qty']})")
             return
+        for k in ("damage", "heal"):
+            if k in kw:
+                parse_dice(kw[k])  # refuse now, not in the middle of a fight
         new = {"name": name, "type": kw.get("type", "consumable" if "heal" in kw else "gear")}
         for k in ("damage", "heal", "effect"):
             if k in kw:
@@ -346,7 +397,7 @@ def item(args):
             new["type"] = "armor"
         if "damage" in kw:
             new["type"] = "weapon"
-            new["skill"] = kw.get("skill", "Melee" if "melee" in kw.get("type", "") else "Shooting")
+            new["skill"] = _weapon_skill(name, kw)
         if "bonus" in kw and ":" in kw["bonus"]:
             sk, b = kw["bonus"].split(":", 1)
             kind, sid = resolve(sk)
@@ -358,28 +409,34 @@ def item(args):
             new["qty"] = qty
         inv.append(new)
         save_state(state)
-        print(f"ITEM ADDED: {name}" + (f" x{qty}" if qty > 1 else "") + f" ({new['type']})")
+        print(f"ITEM ADDED: {name}" + (f" x{qty}" if qty > 1 else "")
+              + f" ({new['type']}" + (f", rolls {new['skill']}; change with --skill" if "skill" in new else "") + ")")
         return
     if not it:
         print(f"'{name}' is not in the inventory. Nothing changed. Inventory: "
               + (", ".join(str(x.get('name')) for x in inv if isinstance(x, dict)) or "empty"))
         return
+    have = max(1, _int(it.get("qty"), 1))
+    if op in ("use", "remove") and qty > have and not (op == "use" and it.get("type") != "consumable"):
+        print(f"NOT ENOUGH: only {have}x {it['name']}, not {qty}. Nothing changed.")
+        return
     if op == "use":
         if it.get("type") != "consumable":
             print(f"'{it['name']}' is not used up ({it.get('type')}). Just narrate using it.")
             return
-        it["qty"] = _int(it.get("qty"), 1) - 1
+        if it.get("heal"):
+            parse_dice(it["heal"])  # unreadable value: refuse before the item is gone
+        it["qty"] = have - qty
         if it["qty"] <= 0:
             inv.remove(it)
         save_state(state)
-        left = it["qty"] if it["qty"] > 0 else 0
-        print(f"USED {it['name']} ({left} left)")
+        print(f"USED {it['name']}" + (f" x{qty}" if qty > 1 else "") + f" ({it['qty']} left)")
         if it.get("heal"):
-            heal(it["heal"])
+            heal(it["heal"], qty)
         return
     if op == "remove":
-        if it.get("qty") and _int(it["qty"]) > qty:
-            it["qty"] = _int(it["qty"]) - qty
+        if have > qty:
+            it["qty"] = have - qty
         else:
             inv.remove(it)
             eq = p.get("equipped") or {}
@@ -457,9 +514,13 @@ def contact(name, note):
 
 def xp(amount):
     state, p = _need_char()
-    p["xp"] = _int(p.get("xp")) + _int(amount)
+    n = _int(amount, 0)
+    if n < 1:
+        print(f"'{amount}' is not an XP reward. Use e.g. xp 1. Skills are bought with upgrade \"<skill>\". Nothing changed.")
+        return
+    p["xp"] = _int(p.get("xp")) + n
     save_state(state)
-    print(f"XP +{_int(amount)} → {p['xp']}")
+    print(f"XP +{n} → {p['xp']}")
 
 
 def upgrade(name):
@@ -485,6 +546,9 @@ def upgrade(name):
 def status():
     """Everything the GM needs for the next scene in a few lines; hands over waiting events once."""
     state = _need_state()
+    if not rpgpaths.has_character(state):
+        print("NO CHARACTER YET, no game is running. Run: python3 /root/rpg/hud.py --create and answer ONLY with its block.")
+        return
     p = state.get("player") or {}
     where = (state.get("location") or {}).get("name") if isinstance(state.get("location"), dict) else state.get("location")
     inv = ", ".join(f"{i.get('name')}" + (f" x{i['qty']}" if i.get("qty", 1) != 1 else "")
@@ -564,6 +628,25 @@ def travel_event(danger, vehicle):
     return {"title": i18n.t(key), "hint": i18n.t(key + "_hint"), "key": key}, txt + f" → EVENT ({key[3:]})"
 
 
+TICK_MINUTES = 30
+
+
+def advance(state, ticks):
+    """Move the world clock: world_tick and the readable world_time ('2089-11-14 08:00' or 'Day 1, 08:00')."""
+    state["world_tick"] = _int(state.get("world_tick")) + ticks
+    when = str(state.get("world_time") or "")
+    delta = datetime.timedelta(minutes=ticks * TICK_MINUTES)
+    try:
+        state["world_time"] = (datetime.datetime.strptime(when, "%Y-%m-%d %H:%M") + delta).strftime("%Y-%m-%d %H:%M")
+        return
+    except (ValueError, OverflowError):
+        pass
+    m = re.fullmatch(r"(\D*)(\d+)(\D+)(\d{1,2}):(\d{2})", when)
+    if m:
+        total = (int(m.group(2)) * 24 + int(m.group(4))) * 60 + int(m.group(5)) + ticks * TICK_MINUTES
+        state["world_time"] = f"{m.group(1)}{total // 1440}{m.group(3)}{total % 1440 // 60:02d}:{total % 60:02d}"
+
+
 def travel(target, on_foot=False):
     """Only for the player's OWN travel decision. Walks the route leg by leg; an event stops the trip."""
     state = _need_state()
@@ -587,6 +670,7 @@ def travel(target, on_foot=False):
     lines, ticks = [], 0
     if between:  # half a road already behind us
         ticks += max(1, cost // 2)
+        find_node(state, path[0])["visited"] = True
         lines.append(f"rest of the road to {find_node(state, path[0])['name']}: {max(1, cost // 2)} tick(s)")
     stop = None
     for i, (a, b) in enumerate(zip(path, path[1:])):
@@ -617,7 +701,7 @@ def travel(target, on_foot=False):
     else:
         state["location"] = {"name": node["name"], "node": node["id"], "danger_level": _int(node.get("danger"), 1), "notes": ""}
         result = f"Arrived: {node['name']}"
-    state["world_tick"] = state.get("world_tick", 0) + ticks
+    advance(state, ticks)
     save_state(state)
     print("\n".join(lines + [f"{result} (+{ticks} ticks, {'vehicle' if vehicle else 'on foot'})"]))
 
@@ -630,7 +714,7 @@ def travel_simple(state, target, cost):
         return
     old = state.get("location") if isinstance(state.get("location"), dict) else {}
     state["location"] = {"name": target, "danger_level": old.get("danger_level", 1), "notes": ""}
-    state["world_tick"] = state.get("world_tick", 0) + cost
+    advance(state, cost)
     save_state(state)
     print(f"Arrived: {target} (+{cost} ticks)")
 
@@ -654,6 +738,21 @@ def load_roles():
     return {k: v for k, v in (rpgpaths.load_json(ROLES_PATH, {}) or {}).items() if not k.startswith("_")}
 
 
+# Names a model uses when it builds its own form or retypes the answer -> the real form ids
+FORM_ALIASES = {"name": "cc_name", "handle": "cc_handle", "street_name": "cc_handle", "straßenname": "cc_handle",
+                "gender": "cc_gender", "geschlecht": "cc_gender", "role": "cc_role", "rolle": "cc_role",
+                "look": "cc_look", "appearance": "cc_look", "aussehen": "cc_look",
+                **{k.lower(): "cc_" + k for k in STATS}}
+
+
+def show_form():
+    """Print the next setup screen (language picker or character form) right away, so there is
+    no extra step the GM could skip or replace with a form of its own."""
+    import hud
+    print("GM: answer ONLY with this kai-ui block, unchanged. Never ask for the character in your own words:")
+    hud.emit(hud.creation_form())
+
+
 def parse_form(raw):
     """'Responded with: action: create_character, cc_name: Vex, cc_look: tall, red hair, …' -> dict.
     Values may contain commas, so we split on the known 'cc_…:' keys."""
@@ -662,6 +761,15 @@ def parse_form(raw):
             raw = f.read()
     raw = raw.split("Responded with:", 1)[-1]
     marks = list(re.finditer(r"(?:^|,\s*)(cc_[A-Za-z_]+|action|gm):\s*", raw))
+    if not any(m.group(1).startswith("cc_") for m in marks):  # not our form: take what can be recognised
+        names = "|".join(sorted(FORM_ALIASES, key=len, reverse=True))
+        out = {}
+        marks = list(re.finditer(rf"(?i)(?:^|[,;{{\n])\s*[\"']?({names}|action|gm)[\"']?\s*[:=]\s*", raw))
+        for i, m in enumerate(marks):
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(raw)
+            key = m.group(1).lower()
+            out[FORM_ALIASES.get(key, key)] = raw[m.end():end].strip(" \t\n\"'{}")
+        return out
     out = {}
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(raw)
@@ -692,12 +800,12 @@ def balance_stats(stats, total=STAT_POINTS, lo=STAT_MIN, hi=STAT_MAX):
     share.update(fixed)
     base = {k: int(share.get(k, 0)) for k in keys}
     rest = pool - sum(base.values())
-    for k in sorted(keys, key=lambda k: (share.get(k, 0) - base[k], want[k]), reverse=True):
-        if rest <= 0:
-            break
-        if base[k] < cap:
-            base[k] += 1
-            rest -= 1
+    order = sorted(keys, key=lambda k: (share.get(k, 0) - base[k], want[k]), reverse=True)
+    while rest > 0 and any(base[k] < cap for k in keys):  # more than one round if most sliders are at the minimum
+        for k in order:
+            if rest > 0 and base[k] < cap:
+                base[k] += 1
+                rest -= 1
     return {k: lo + base[k] for k in keys}
 
 
@@ -713,7 +821,7 @@ def validate_form(f):
         errors.append(i18n.t("err_role"))
     stats = {}
     for k in STATS:
-        v = _int(f.get("cc_" + k), 0)
+        v = _int(f.get("cc_" + k), STAT_START[k])
         if not STAT_MIN <= v <= STAT_MAX:
             errors.append(i18n.t("err_stat", stat=k, v=v))
         stats[k] = v
@@ -722,12 +830,26 @@ def validate_form(f):
 
 def create_character(raw):
     state = _need_state()
+    if rpgpaths.has_character(state):  # an old form button further up in the chat must not wipe the game
+        print(f"NOT CREATED: {(state.get('player') or {}).get('name', 'the character')} already exists, nothing changed. "
+              "Continue the story with turn.py. A new game only if the player asks: engine.py newgame.")
+        return
     form = parse_form(raw)
+    known = {k: v for k, v in form.items() if k.startswith("cc_") and v}
+    # The player chooses language and attributes; a form the model made up has neither.
+    # (Kai always sends all five sliders as numbers, touched or not.)
+    if not i18n.current(state) or any(_int(form.get("cc_" + k), None) is None for k in STATS):
+        if known:
+            rpgpaths.save_json(DRAFT_PATH, {"values": known, "errors": []})
+        print("NOT CREATED: this is not the answer of the game's own form (language or attributes are missing). "
+              "There is no character yet, do not start the story.")
+        show_form()
+        return
     errors, name, role, stats = validate_form(form)
     if errors:
         rpgpaths.save_json(DRAFT_PATH, {"values": form, "errors": errors})
         print("NOT CREATED: " + " ".join(errors))
-        print(f"GM: show the form again (it keeps the values): python3 {rpgpaths.RPG_ROOT}/hud.py --create")
+        show_form()  # keeps the values
         return
     lang = i18n.current(state) or "en"
     pack = load_roles()[role]
@@ -771,7 +893,8 @@ def create_character(raw):
     if look:  # portrait description for the picture library (hud.py)
         vpath = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
         vis = rpgpaths.load_json(vpath, {}) or {}
-        key = re.sub(r"[^0-9a-zäöüß]+", "_", name.lower()).strip("_")
+        import hud
+        key = hud.subject_key(name)
         vis.setdefault("characters", {})[key] = {"name": name, "look": look}
         vis.setdefault("locations", {})
         rpgpaths.save_json(vpath, vis)
@@ -787,16 +910,30 @@ def create_character(raw):
               "Tell the player briefly, don't ask again.")
 
 
+def _pristine(state, template):
+    """Nobody has edited this world yet (apart from the language): it may be replaced by the translated template."""
+    import glob
+    skip = ("language", "template", "world_tick")
+    mine = {k: v for k, v in state.items() if k not in skip}
+    return any(mine == {k: v for k, v in (rpgpaths.load_json(f, {}) or {}).items() if k not in skip}
+               for f in glob.glob(os.path.join(rpgpaths.RPG_ROOT, "templates", template, "state*.json")))
+
+
 def set_language(raw):
     """Game language. Before character creation the world is re-created in that language."""
     code = i18n.normalize(raw)
     if not code:
         print(f"Unknown language '{raw}'. Use a name (English, Deutsch, Español …) or a code (en, de, es …).")
+        if not rpgpaths.has_character(load_state()):
+            show_form()
         return
-    state = load_state() or {}
-    if not state.get("character_created"):
-        rpgpaths.ensure_save_dir(state.get("template", "neon_ash") if state else "neon_ash", code, overwrite=True)
+    state = load_checked() or {}
+    running = rpgpaths.has_character(state)
+    template = state.get("template") or "neon_ash"
+    if not running and (template == "neon_ash" or _pristine(state, template)):
+        rpgpaths.ensure_save_dir(template, code, overwrite=True)
         state = load_state()
+        state["template"] = template
     state["language"] = code
     save_state(state)
     i18n._cache.clear()
@@ -804,8 +941,12 @@ def set_language(raw):
     if not i18n.has_pack(code):
         print(f"No UI pack for {code} yet: buttons and menus stay English until you install one. "
               + i18n.translate_instructions(code))
-    if not state.get("character_created"):
-        print(f"Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create  (character form in {i18n.name(code)})")
+    if not running:
+        show_form()
+        return
+    import hud
+    print("GM: answer ONLY with this kai-ui block, unchanged:")
+    hud.main(["--tab", "settings"])
 
 
 GAME_FILES = ("state.json", "log.md", "rules.md", "visuals.json", "characters.json", "latest_scene.json",
@@ -828,24 +969,31 @@ def new_game(template=None):
         os.remove(rpgpaths.SCENE_FILE)
     except OSError:
         pass
-    rpgpaths.ensure_save_dir(template or old.get("template") or "neon_ash", "en", overwrite=True)
+    template = template or old.get("template") or "neon_ash"
+    rpgpaths.ensure_save_dir(template, "en", overwrite=True)
+    save_state((load_state() or {}) | {"template": template})
     i18n._cache.clear()
     who = (old.get("player") or {}).get("name") if isinstance(old.get("player"), dict) else None
     print((f"OLD GAME ARCHIVED{' (' + who + ')' if who else ''}: {dest}\n" if moved else "")
-          + "NEW GAME ready, language not chosen yet. Forget everything about earlier games. "
-          f"Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create (language picker, then the character form).")
+          + "NEW GAME ready, language not chosen yet. Forget everything about earlier games.")
+    show_form()
 
 
 def init(args):
     lang = args[args.index("--lang") + 1] if "--lang" in args and args.index("--lang") + 1 < len(args) else None
     names = [x for x in args if not x.startswith("--") and x != lang]
-    rpgpaths.ensure_save_dir(names[0] if names else "neon_ash", i18n.normalize(lang) or "en")
+    fresh = not os.path.exists(STATE_PATH)
+    template = names[0] if names else "neon_ash"
+    rpgpaths.ensure_save_dir(template, i18n.normalize(lang) or "en")
     st = load_state() or {}
+    if fresh and st:
+        st["template"] = template
+        save_state(st)
     if lang and not st.get("language"):
         st["language"] = i18n.normalize(lang)
         save_state(st)
     who = (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None
-    if st.get("character_created"):
+    if rpgpaths.has_character(st):
         print(f"Save ready. Running game, character {who or '?'} exists: CONTINUE the story "
               f"(python3 {rpgpaths.RPG_ROOT}/turn.py). No character creation.")
     else:
@@ -854,34 +1002,41 @@ def init(args):
 
 # --------------------------------------------------------------------------
 def main(args):
+    try:
+        _main(args)
+    except BadDice as e:
+        print(f"INVALID DICE: {e}")
+
+
+def _main(args):
     cmd = args[0].lower() if args else ""
     a = args[1:]
     if cmd == "init":
         init(a)
     elif cmd in ("newgame", "new_game", "new"):
         new_game(a[0] if a else None)
-    elif cmd == "language" and a:
-        set_language(" ".join(a))
-    elif cmd == "create" and a:
-        create_character(" ".join(a))
+    elif cmd in ("language", "create"):  # typed text is safest on stdin (heredoc): no shell quoting
+        raw = " ".join(a) or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
+        (set_language if cmd == "language" else create_character)(raw)
     elif cmd == "check" and a:
-        nums = [x for x in a[1:] if re.fullmatch(r"(?i)(dv|sw)?[+-]?\d+", x)]
-        name = " ".join([a[0]] + [x for x in a[1:] if x not in nums])
+        mods = [x for x in a[1:] if re.fullmatch(r"[+-]\d+", x)]  # a sign means modifier, never the DV
+        nums = [x for x in a[1:] if re.fullmatch(r"(?i)(dv|sw)?\d+", x)]
+        name = " ".join([a[0]] + [x for x in a[1:] if x not in nums + mods])
         if not resolve(name)[0]:
             name = a[0]
-        check(name, _int(nums[0], None) if nums else None, _int(nums[1]) if len(nums) > 1 else 0)
+        check(name, _int(nums[0], None) if nums else None, sum(_int(x) for x in nums[1:2] + mods))
     elif cmd == "attack":
         nums = [x for x in a if re.fullmatch(r"(?i)(dv|sw)?\d+", x)]
         words = [x for x in a if x not in nums]
         attack(" ".join(words) or None, _int(nums[0]) if nums else 13)
     elif cmd == "damage" and a:
-        damage(a[0], "--ap" in a)
+        damage(" ".join(x for x in a if x != "--ap"), "--ap" in a)
     elif cmd == "heal" and a:
-        heal(a[0])
+        heal(" ".join(a))
     elif cmd == "luck":
         luck(a[0] if a else None)
     elif cmd == "credits" and a:
-        credits(a[0])
+        credits(" ".join(a))
     elif cmd == "item":
         item(a)
     elif cmd == "equip" and a:
@@ -900,7 +1055,7 @@ def main(args):
         log(" ".join(a))
         print("logged")
     elif cmd == "roll" and a:
-        print(roll(a[0])[1])
+        print(roll(" ".join(a))[1])
     elif cmd in ("pause", "unpause", "toggle"):
         set_pause(cmd)
     elif cmd == "discover" and a:
