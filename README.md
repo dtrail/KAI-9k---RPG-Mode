@@ -248,6 +248,9 @@ bash /root/rpg/start_webui.sh restart    # after updates; log: /root/rpg_save/we
 **First time:** tick *"Enable voice narration"*, pick an engine, save, then tap *"Voice the last scene"* once.
 Browsers block autoplay until the page got one tap; after that new scenes play automatically.
 Keep the WebUI open in the browser while you play; **pin the tab** so it doesn't get lost among other tabs.
+**In the background:** Android freezes silent browser pages, so the WebUI plays an inaudible tone while *"Voice new scenes
+automatically"* is on. It shows up like a music player in the notification bar (pause/play holds the voice) and pauses other
+music apps. After every (re)load of the page, tap it once: the line under the last scene says whether it stays awake.
 Each scene takes a few seconds to load before it plays, the first one a bit longer.
 
 ### 🔋 Android battery optimisation: important!

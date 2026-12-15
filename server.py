@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response, JSONResponse
 from pydantic import BaseModel
@@ -906,13 +907,34 @@ def api_save_settings(data: dict):
     save_json(SETTINGS_PATH, merged)
     return {"success": True}
 
+def _scene_stamp():
+    try:
+        st = os.stat(LATEST_SCENE_PATH)
+        return st.st_mtime_ns, st.st_ino
+    except OSError:
+        return None
+
+
+MAX_WAIT = 20  # seconds
+
+
 @app.get("/api/latest_scene")
-def api_latest_scene():
-    """Liefert die letzte gespeicherte Szene (für automatische TTS-Erkennung)."""
-    if not os.path.exists(LATEST_SCENE_PATH):
-        return {"exists": False}
-    scene = load_json(LATEST_SCENE_PATH)
-    return {"exists": True, "scene": scene}
+async def api_latest_scene(after: str = None, wait: float = 0):
+    """The last scene. after=<id the page knows> & wait=<s>: answer only when there is another one, at the latest
+    after `wait` seconds. Background pages may run a timer once a minute at best, but a pending answer still
+    arrives at once."""
+    end, seen = time.monotonic() + min(max(wait, 0), MAX_WAIT), ()
+    while True:
+        stamp = _scene_stamp()
+        if stamp != seen:
+            seen = stamp
+            scene = load_json(LATEST_SCENE_PATH) if stamp else {}
+            found = {"exists": True, "scene": scene} if scene else {"exists": False}
+            if after is None or scene and str(scene.get("id") or scene.get("text")) != after:
+                return found
+        if time.monotonic() >= end:
+            return found
+        await asyncio.sleep(0.4)
 
 @app.post("/api/toggle_pause")
 def api_toggle_pause():

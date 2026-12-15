@@ -207,6 +207,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.get("/api/state").json()["name"], "Godis")
 
+    def test_waiting_page_gets_the_new_scene_at_once(self):
+        import threading
+        import time
+        t0 = time.monotonic()
+        same = self.client.get("/api/latest_scene?after=1&wait=0.5").json()
+        self.assertEqual(same["scene"]["id"], "1")
+        self.assertGreaterEqual(time.monotonic() - t0, 0.4)  # nothing new: the question stays open
+        t0 = time.monotonic()
+        later = threading.Timer(0.3, lambda: rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, {"id": "2", "text": "Neu."}))
+        later.start()
+        self.assertEqual(self.client.get("/api/latest_scene?after=1&wait=15").json()["scene"]["id"], "2")
+        self.assertLess(time.monotonic() - t0, 8)
+        later.join()
+        self.assertEqual(self.client.get("/api/latest_scene?after=1&wait=15").json()["scene"]["id"], "2")  # missed one
+
     def test_settings_keep_keys(self):
         self.client.post("/api/settings", json={"gemini_api_key": "", "tts_engine": "elevenlabs"})
         s = self.client.get("/api/settings").json()
@@ -948,8 +963,9 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_webui_poll_keeps_settings_form_and_queues_narration(self):
         import server
         html = server.get_index().body.decode() if hasattr(server.get_index(), "body") else server.get_index()
-        poll = html.split("async function checkNewScene")[1].split("setInterval")[0]
+        poll = html.split("async function checkNewScene")[1].split("async function watchScenes")[0]
         self.assertNotIn("loadData()", poll)
+        self.assertNotIn("setInterval(checkNewScene", html)  # timers sleep in background tabs: the server answers instead
         self.assertIn("loadStatus()", poll)
         self.assertIn("narratePending = true", poll)
         self.assertIn("lastSceneId = ''", poll)

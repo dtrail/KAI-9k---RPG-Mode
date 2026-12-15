@@ -69,6 +69,7 @@
                 <label style="margin:0;"><input type="checkbox" id="auto-narrate" onchange="saveSettings(true)"> {{w_auto}}</label>
             </div>
             <div id="tts-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
+            <div id="awake-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
         </div>
     </div>
 
@@ -267,10 +268,11 @@ async function loadSettingsForm() {
     document.getElementById('vn-toggle').checked = sData.visual_novel_mode !== false;
     document.getElementById('auto-narrate').checked = sData.auto_narrate !== false;
     document.getElementById('vn-box').style.display = sData.visual_novel_mode === false ? "none" : "block";
+    keepAwake();
     loadModels(false);
 }
 
-// --- Automatic narration: poll every 3 s, narrate scenes newer than the page load ---
+// --- Automatic narration: narrate scenes newer than the page load ---
 let lastSceneId = null;   // null = baseline not yet known (don't replay old scenes on load)
 let narrating = false;
 let narratePending = false;  // a new scene arrived while the previous one was still being voiced
@@ -285,26 +287,75 @@ function renderScene(scene) {
         ? fmt(T.w_scene_from, {time: new Date(ms).toLocaleString([], {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}) : '';
 }
 
-async function checkNewScene() {
+// wait = seconds the server may hold the answer until there is a new scene. -> false if the server is away.
+async function checkNewScene(wait) {
     try {
-        let data = await (await fetch('/api/latest_scene')).json();
+        const ask = wait && lastSceneId !== null ? '?wait=' + wait + '&after=' + encodeURIComponent(lastSceneId) : '';
+        const opt = ask && AbortSignal.timeout ? {signal: AbortSignal.timeout((wait + 15) * 1000)} : {};
+        let data = await (await fetch('/api/latest_scene' + ask, opt)).json();
         if (!data.exists || !data.scene) {
             if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
-            return;
+            return true;
         }
         let id = data.scene.id || data.scene.text;
-        if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return; }
-        if (id === lastSceneId) return;
+        if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return true; }
+        if (id === lastSceneId) return true;
         lastSceneId = id;
         renderScene(data.scene);
         loadStatus();  // only the status rows: never overwrite what the user is typing in Settings
         if (document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked) {
             if (narrating) narratePending = true; else playLatest(false);
         }
-    } catch (e) { /* server restarting - ignore */ }
+        return true;
+    } catch (e) { return false; /* server restarting */ }
 }
-setInterval(checkNewScene, 3000);
-checkNewScene();
+// No timer between two questions: in the background browsers run timers once a minute at best.
+async function watchScenes() {
+    for (;;) {
+        const t0 = Date.now();
+        const ok = await checkNewScene(20);
+        if (!ok || Date.now() - t0 < 200) await new Promise(r => setTimeout(r, ok ? 500 : 3000));
+    }
+}
+watchScenes();
+// back in front: look at once, the waiting question may have died while the page was frozen
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNewScene(); keepAwake(); } });
+
+// Android freezes a browser in the background as soon as it is silent, then no new scene is ever noticed.
+// While automatic narration is on, an inaudible 30 Hz tone (-55 dB) keeps the page running like a music player.
+let awake = null;
+function quietTone() {
+    const rate = 8000, n = rate * 10, v = new DataView(new ArrayBuffer(44 + n * 2));
+    const txt = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    txt(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); txt(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); txt(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(58 * Math.sin(2 * Math.PI * 30 * i / rate)), true);
+    return URL.createObjectURL(new Blob([v.buffer], {type: 'audio/wav'}));
+}
+function autoVoice() {
+    return document.getElementById('auto-narrate').checked && document.getElementById('audio-toggle').checked;
+}
+async function keepAwake() {
+    const note = document.getElementById('awake-status');
+    if (!autoVoice()) { if (awake) awake.pause(); note.innerText = ''; return; }
+    if (!awake) {
+        awake = new Audio(quietTone());
+        awake.loop = true;
+        // another app took the sound (dictation, a call): take it back afterwards
+        awake.onpause = () => setTimeout(() => { if (autoVoice()) keepAwake(); }, 2000);
+    }
+    try {
+        if (awake.paused) await awake.play();
+        note.innerText = T.w_awake;
+        if ('mediaSession' in navigator) {  // the player in the notification bar holds and resumes the voice, not the tone
+            if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({title: 'Neon Ash', artist: T.w_awake_title});
+            for (const key of ['pause', 'play']) navigator.mediaSession.setActionHandler(key, holdVoice);
+        }
+    } catch (e) { note.innerText = T.w_awake_tap; }  // browsers allow sound only after one tap on the page
+}
+document.addEventListener('click', () => { if (autoVoice() && (!awake || awake.paused)) keepAwake(); });
+document.addEventListener('change', keepAwake);
 
 async function togglePause() {
     await fetch('/api/toggle_pause', {method: 'POST'});
@@ -341,8 +392,13 @@ async function saveSettings(skipLoad) {
     if (!skipLoad) loadData();
 }
 
-let currentAudio = null;
+let currentAudio = null, heldAudio = null;
+function holdVoice() {  // same recording again later: nothing is synthesized (and paid) twice
+    if (currentAudio && !currentAudio.ended) { heldAudio = currentAudio; currentAudio = null; heldAudio.pause(); }
+    else if (heldAudio) { currentAudio = heldAudio; heldAudio = null; currentAudio.play().catch(() => {}); }
+}
 function stopAudio() {
+    heldAudio = null;
     if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio = null; }
 }
 async function playLatest(manual) {
