@@ -53,8 +53,8 @@ The model clones the repo, installs what is missing, starts the WebUI and then w
 Install the "Neon Ash" text RPG from https://github.com/dtrail/KAI-9k---RPG-Mode into my sandbox and guide me through the setup.
 Talk to me in my language. Run the commands yourself with the shell tool; show me only short results, no long logs.
 
-1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull origin master`. Otherwise
-   `git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
+1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull`. Otherwise
+   `git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
    If git fails with a link/rename error, run `git config --global core.createObject rename` and try again.
 2. Packages: check `python3 -c "import fastapi, uvicorn, pydantic"`. If that fails:
    `pip install -r /root/rpg/requirements.txt` (if pip refuses: add `--break-system-packages`),
@@ -74,8 +74,9 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
 1. Get Kai 9000: https://kai9000.com
 2. Clone the repository into the sandbox:
    ```bash
-   git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
+   git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
    ```
+   This is the **stable** build. To try what is being developed, leave out `-b stable` (that is `master`).
 3. **Soul:** paste [`prompts/soul.txt`](prompts/soul.txt) into Kai's Soul / system instructions.
 4. **Heartbeat:** enable it in Kai's agent settings and paste [`prompts/heartbeat.md`](prompts/heartbeat.md).
    It runs silently, advances world time, rolls background events and sends a push notification when something happens.
@@ -222,9 +223,11 @@ version is kept in `backups/`.
 **Update:**
 
 ```bash
-cd /root/rpg && git pull origin master
+cd /root/rpg && git pull
 bash /root/rpg/start_webui.sh restart
 ```
+
+This updates the branch you installed. To move to the other one: `cd /root/rpg && git fetch && git switch stable` (or `master`).
 
 Your save is never touched by Git. If the Soul or Heartbeat prompt changed, paste them into Kai again.
 

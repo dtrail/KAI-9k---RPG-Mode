@@ -1,8 +1,8 @@
 Install the "Neon Ash" text RPG from https://github.com/dtrail/KAI-9k---RPG-Mode into my sandbox and guide me through the setup.
 Talk to me in my language. Run the commands yourself with the shell tool; show me only short results, no long logs.
 
-1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull origin master`. Otherwise
-   `git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
+1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull`. Otherwise
+   `git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
    If git fails with a link/rename error, run `git config --global core.createObject rename` and try again.
 2. Packages: check `python3 -c "import fastapi, uvicorn, pydantic"`. If that fails:
    `pip install -r /root/rpg/requirements.txt` (if pip refuses: add `--break-system-packages`),
