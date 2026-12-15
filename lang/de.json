@@ -1,5 +1,8 @@
 {
   "_language": "Deutsch",
+  "more_entries": "… und {n} weitere",
+  "back_to_scene": "↩ Zurück zur Szene",
+  "upgrade": "Steigern",
   "tab_action": "⚡ Aktion",
   "tab_character": "🧬 Charakter",
   "tab_inventory": "🎒 Inventar",
@@ -99,7 +102,7 @@
   "scene": "Szene",
   "scene_error": "Szene konnte nicht gelesen/gespeichert werden: {err}",
   "pictures": "Bilder",
-  "img_no_webui": "Bilder übersprungen: WebUI läuft nicht (Button 'WebUI starten' im Settings-Tab).",
+  "img_no_webui": "Bilder übersprungen: WebUI läuft nicht (Button 'WebUI starten' unter Settings).",
   "img_skipped": "Bilder übersprungen: {detail}",
   "code_guard": "Code-Schutz",
   "code_changed": "Der Spielcode wurde während des Spiels verändert und automatisch wiederhergestellt: {list}",

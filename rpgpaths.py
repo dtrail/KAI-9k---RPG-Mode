@@ -7,7 +7,9 @@ environment variables (useful for testing on another machine).
 import json
 import os
 import re
+import select
 import shutil
+import sys
 
 RPG_ROOT = os.environ.get("RPG_ROOT", os.path.dirname(os.path.abspath(__file__)))
 SAVE_DIR = os.environ.get("RPG_SAVE_DIR", "/root/rpg_save")
@@ -73,6 +75,22 @@ def load_json(path, default=None):
         except ValueError:
             continue
     return default
+
+
+def read_stdin(wait=2.0):
+    """Text from a heredoc or pipe, '' if there is none. Kai's shell keeps stdin open without ever sending
+    anything: a plain read() would hang there until the 30 s tool limit."""
+    try:
+        if sys.stdin is None or sys.stdin.closed or sys.stdin.isatty():
+            return ""
+        try:
+            if not select.select([sys.stdin], [], [], wait)[0]:
+                return ""
+        except (OSError, ValueError):
+            pass  # not a real file (tests) -> just read
+        return sys.stdin.read()
+    except (OSError, ValueError):
+        return ""
 
 
 def number(v):

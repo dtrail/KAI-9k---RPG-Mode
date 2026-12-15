@@ -40,14 +40,18 @@ EOF
 - Answer with exactly the kai-ui block turn.py prints. A `GM NOTE` on stderr is a reminder: still answer with the block.
 - No heredoc possible: write the same text to /tmp/turn.txt and run `python3 /root/rpg/turn.py /tmp/turn.txt`.
 - Waiting events (heartbeat, interrupted trips) show up in this HUD once and are cleared afterwards.
-- Menu only, no new scene (tab, pause, WebUI): `python3 /root/rpg/hud.py --tab <action|character|inventory|quests|map|settings>`.
+- The HUD shows ONE area: the story with its actions. Menus: `python3 /root/rpg/hud.py --tab <character|inventory|quests|map|settings>`;
+  `--tab action` = the last scene again (nothing new is voiced). No story turn for a menu.
 
 ## Buttons
 They arrive as `Responded with: action: <event>, …`. If there is `run: <command>`, run exactly that first.
 - `free_action` → `free_action: …` is what the player does. Resolve it like any action.
-- `use_item`, `equip_item`, `travel`, `upgrade_skill`, `toggle_pause` → the `run:` command, then the scene.
+- `open_area`, `equip_item`, `upgrade_skill`, `toggle_pause`, `start_webui`, `restart_webui` → menu: the `run:` command prints
+  the finished block, answer with it. No story turn.
+- `use_item`, `travel` → the `run:` command, then the scene with turn.py.
 - `action_with_item` → the player wants to do something with that item: use it in the scene or ask what.
-- `start_webui` / `restart_webui` → `bash /root/rpg/start_webui.sh` (`restart`), then `hud.py --tab settings`.
+- A full backpack, map or skill list folds into one dropdown: the answer then carries `inv_use`, `inv_equip`, `inv_other`,
+  `travel_to` or `up_skill` with the chosen entry instead of `run:`. Put that name into the command `gm:` shows.
 - `set_language` / `create_character` → see "New game".
 - Any other event is one of your own ACTIONS.
 

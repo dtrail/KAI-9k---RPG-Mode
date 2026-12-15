@@ -17,6 +17,7 @@
     python3 /root/rpg/engine.py xp <n> | upgrade "<skill>"
     python3 /root/rpg/engine.py travel "<place>" [--foot]     # ONLY on the player's own wish
     python3 /root/rpg/engine.py discover "<place>" | pause | unpause | toggle | roll <dice>
+    python3 /root/rpg/engine.py heartbeat | event "<text>"    # background tick (prompts/heartbeat.md)
     python3 /root/rpg/engine.py init | newgame | language <name>
     python3 /root/rpg/engine.py create <<'EOF'                # the whole answer of the character form
 
@@ -570,6 +571,38 @@ def status():
         print("Game is PAUSED (toggle_pause button or engine.py unpause).")
 
 
+def heartbeat():
+    """Background tick: one world tick and the event roll. The model never rewrites state.json for this:
+    an old copy written back would undo what a running turn just changed."""
+    state = load_state()
+    if not rpgpaths.has_character(state) or state.get("paused"):
+        print("NOTHING TO DO: no running game or paused. Stop silently.")
+        return
+    state["world_tick"] = _int(state.get("world_tick")) + 1
+    save_state(state)
+    place = state["location"] if isinstance(state.get("location"), dict) else {"name": state.get("location")}
+    rolled, limit = random.randint(1, 100), 10 + 5 * _int(place.get("danger_level"), 1)
+    if rolled > limit:
+        print(f"NO EVENT (d100 = {rolled}, event at ≤ {limit}). Stop silently.")
+        return
+    open_quests = "; ".join(str(q.get("title")) for q in state.get("quests") or []
+                            if isinstance(q, dict) and q.get("status") == "active") or "–"
+    print(f"EVENT (d100 = {rolled} ≤ {limit}) near {place.get('name')}. Active quests: {open_quests}. "
+          f"Contacts: {', '.join(state.get('contacts') or {}) or '–'}.\n"
+          f"Now write one short line in {i18n.name(i18n.current(state))}: python3 /root/rpg/engine.py event \"<text>\"")
+
+
+MAX_WAITING = 20
+
+
+def add_event(text):
+    """An event waits until the player's next turn (shown in the HUD, handed over by `status`)."""
+    state = _need_state()
+    state["pending_events"] = ((state.get("pending_events") or []) + [text.strip()])[-MAX_WAITING:]
+    save_state(state)
+    print(f"EVENT WAITING: {text.strip()}")
+
+
 def log(text):
     state = load_state() or {}
     when = state.get("world_time") or f"tick {state.get('world_tick', 0)}"
@@ -957,7 +990,17 @@ def new_game(template=None):
     """Archive everything that belongs to the current game and start a fresh one.
     Kept: settings (API keys), offline voices, language packs, the voice catalog."""
     old = load_state() or {}
-    dest = os.path.join(rpgpaths.SAVE_DIR, "archive", time.strftime("%Y%m%d-%H%M%S"))
+    if not template and not old.get("language") and old.get("character_created") is False \
+            and _pristine(old, old.get("template") or "neon_ash"):
+        # the GM repeats the command (stopped, timed out): nothing to archive, just go on
+        print("NEW GAME is already prepared, language not chosen yet. Do not run newgame again.")
+        show_form()
+        return
+    base = dest = os.path.join(rpgpaths.SAVE_DIR, "archive", time.strftime("%Y%m%d-%H%M%S"))
+    n = 1
+    while os.path.exists(dest):  # two new games within one second must not share (and overwrite) an archive
+        n += 1
+        dest = f"{base}-{n}"
     moved = []
     for name in GAME_FILES:
         src = os.path.join(rpgpaths.SAVE_DIR, name)
@@ -1016,7 +1059,7 @@ def _main(args):
     elif cmd in ("newgame", "new_game", "new"):
         new_game(a[0] if a else None)
     elif cmd in ("language", "create"):  # typed text is safest on stdin (heredoc): no shell quoting
-        raw = " ".join(a) or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
+        raw = " ".join(a) or rpgpaths.read_stdin().strip()
         (set_language if cmd == "language" else create_character)(raw)
     elif cmd == "check" and a:
         mods = [x for x in a[1:] if re.fullmatch(r"[+-]\d+", x)]  # a sign means modifier, never the DV
@@ -1051,6 +1094,10 @@ def _main(args):
         upgrade(" ".join(a))
     elif cmd == "status":
         status()
+    elif cmd == "heartbeat":
+        heartbeat()
+    elif cmd == "event" and " ".join(a).strip():
+        add_event(" ".join(a))
     elif cmd == "log" and a:
         log(" ".join(a))
         print("logged")

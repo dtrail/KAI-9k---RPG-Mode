@@ -11,12 +11,12 @@
     EOF
 
 Lines starting with ACTIONS:, LOG:, LOOK:, PLACE:, ALERT: (Title|Text|success) or TAB: are
-instructions; everything else is the scene. The script stores the scene for the WebUI (voices),
+instructions (TAB is ignored: a new scene is always shown); everything else is the scene. The script stores the scene for the WebUI (voices),
 writes LOG to the story log, requests pictures and prints the kai-ui HUD. The GM answers with
 exactly that block. Waiting events (heartbeat, travel) are shown in this HUD once, then cleared.
 
 Without a heredoc: write the same text to a file and run  python3 /root/rpg/turn.py /tmp/turn.txt
-Menus without a new scene: python3 /root/rpg/hud.py --tab <tab>
+Menus without a new scene: python3 /root/rpg/hud.py --tab <character|inventory|quests|map|settings>
 """
 import os
 import re
@@ -87,13 +87,14 @@ def main(argv=None):
         with open(argv.pop(0), encoding="utf-8") as f:
             raw = f.read()
     else:
-        raw = "" if sys.stdin.isatty() else sys.stdin.read()
+        raw = rpgpaths.read_stdin()
     scene, opts = parse(raw)
     if not scene:
         print("GM NOTE: turn.py got no scene text. Pass the scene lines ([Narrator]: …) via the heredoc or a file.",
               file=sys.stderr)
     import hud
-    if hud.no_character(rpgpaths.load_json(rpgpaths.STATE_PATH)):
+    before = rpgpaths.load_json(rpgpaths.STATE_PATH)
+    if hud.no_character(before):
         return hud.main([])  # shows the setup screen; nothing is logged, painted or voiced
     if opts["LOG"]:
         import engine
@@ -102,8 +103,11 @@ def main(argv=None):
     code = hud.main(build_args(scene, opts) + argv)
     if scene:  # the player has seen the waiting events in this HUD
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        if isinstance(st, dict) and st.get("pending_events"):
-            st["pending_events"] = []
+        seen = before.get("pending_events") if isinstance(before, dict) else None
+        if isinstance(st, dict) and isinstance(st.get("pending_events"), list) and st["pending_events"]:
+            # only those: the heartbeat may have added one while this HUD was being made
+            rest = [e for e in st["pending_events"] if e not in seen] if isinstance(seen, list) else []
+            st["pending_events"] = rest
             rpgpaths.save_json(rpgpaths.STATE_PATH, st)
     return code
 

@@ -95,7 +95,7 @@ The GM creates the save, starts the WebUI and shows the language picker, then th
 ## 🆓 Recommended setup: every feature, high quality, free
 
 1. **Start the game** in Kai's normal chat (see Installation). The GM starts the WebUI for you.
-2. **Open the WebUI**: ⚙️ Settings tab in the HUD → *Open WebUI* (or `http://127.0.0.1:8000` in the browser).
+2. **Open the WebUI**: *⚙️ Settings* button in the HUD → *Open WebUI* (or `http://127.0.0.1:8000` in the browser).
 3. **Pictures:** tick *"Enable pictures"* and keep the preset engine (**Pollinations**: free, no key).
    Portraits, places and the map then show up in the chat.
 4. **Voices:** tick *"Enable voice narration"*, engine **Gemini TTS**, keep the preset cheap model.
@@ -136,12 +136,14 @@ budget, which a few evenings of play use up. Exact free limits change often; che
    - the place picture on top,
    - narrator text labelled **Narrator:** (in German **Erzähler:**),
    - every spoken line as a card with the speaker's name and portrait,
-   - then the actions and the free-action field, and all tabs (character, inventory, quests, map, settings).
+   - then the actions and the free-action field, and one button each for character, inventory, quests, map and settings.
+     These menus open on demand (Kai asks the model, so it takes a moment) and lead back to the same scene with
+     *↩ Back to the scene*. That keeps every turn short, so the model can't garble the HUD.
 5. The WebUI voices exactly that scene; the story log is written automatically.
 
 If the GM forgets the scene text or reuses the old one, the scripts remind it (`GM NOTE`), and an old scene is never voiced twice.
 
-**Pause / resume:** the button in the HUD (⚡ Action tab), or type "pause" / "resume". The heartbeat does nothing while paused.
+**Pause / resume:** the button below the story, or type "pause" / "resume". The heartbeat does nothing while paused.
 
 ---
 
@@ -157,7 +159,7 @@ Story first: the rules are short ([`rules.en.md`](rules.en.md) · [`rules.de.md`
 - **6 roles:** Netrunner, Solo, Techie, Medtech, Fixer, Nomad, each with skills, gear, credits and a bit of cyberware.
 - **HP** = 10 + 2 × Body; armor subtracts from damage; at a third or less −1 on checks; at 0 HP you're down, not dead.
 - **Weapons:** light 1d6, medium/heavy 2d6, very heavy 3d6. **Luck:** 3 points for rerolls.
-- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (upgrade buttons in the Character tab).
+- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (upgrade buttons under 🧬 Character).
 - **The GM never does the maths or edits the save.** `engine.py` has a short command for everything:
   `status`, `check`, `attack`, `damage`, `heal`, `luck`, `credits`, `item add|use|remove`, `equip`, `quest`, `contact`,
   `xp`, `upgrade`, `travel`, `discover`. It refuses what can't happen (not enough money, item not there).
@@ -180,13 +182,13 @@ name, street name, gender, role, the 5 attributes as sliders and your look (for 
 - **Any other language:** pick "Other language" and type it (e.g. *Español*). The GM translates the English UI pack
   **once**; `i18n.py install` checks every key and placeholder and stores it in `/root/rpg_save/lang/`. Until then the menus
   stay English, the story is already in your language. Broken or missing keys fall back to English, so a pack can't break the HUD.
-- **Switch later:** ⚙️ Settings tab in the HUD → language buttons (the world keeps its place names).
+- **Switch later:** *⚙️ Settings* in the HUD → language buttons (the world keeps its place names).
 - **Internals are English:** soul, handbook, heartbeat and the engine's messages to the GM, so every model reads the same thing.
 - **Voices follow the language** (see below).
 
 ### 🗺️ Fog-of-war map
 
-The **🗺️ Map** tab shows a city map that reveals itself as you play:
+The **🗺️ Map** shows a city map that reveals itself as you play:
 
 - Places live in `state.json` → `map.nodes` (position, type, danger, `discovered`, `visited`), roads in `map.edges`.
 - Unknown places stay hidden; places next to a known one show up as **?**.
@@ -241,7 +243,7 @@ bash /root/rpg/start_webui.sh            # start if not running (the GM does thi
 bash /root/rpg/start_webui.sh restart    # after updates; log: /root/rpg_save/webui.log
 ```
 
-The ⚙️ Settings tab in the HUD shows whether the WebUI runs and has *Open WebUI* / *Start WebUI* buttons.
+*⚙️ Settings* in the HUD shows whether the WebUI runs and has *Open WebUI* / *Start WebUI* buttons.
 
 **First time:** tick *"Enable voice narration"*, pick an engine, save, then tap *"Voice the last scene"* once.
 Browsers block autoplay until the page got one tap; after that new scenes play automatically.
@@ -355,11 +357,13 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 - **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`LOG:`/`LOOK:`/`PLACE:`/`ALERT:`/`TAB:` lines from stdin,
   writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
-  Menus without a new scene: `python3 /root/rpg/hud.py --tab inventory`.
+  A HUD shows one area; menus: `python3 /root/rpg/hud.py --tab inventory`, back to the last scene: `--tab action`.
+- **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
+  makes the model invent the rest. `fitted_hud()` keeps every block below that: full lists fold into dropdowns first.
 - **Buttons** carry `action` (event), `gm` (a one-line reminder of the turn flow) and, where it applies, `run` (the exact
   `engine.py` command), so the model doesn't have to work out what an inventory or travel button means.
-  Tabs: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
-  Extra values from extended rule sets show up automatically in the Character tab.
+  Areas: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
+  Extra values from extended rule sets show up automatically under Character.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
 - **Texts:** every player-facing text is in `lang/en.json` and `lang/de.json`; the WebUI page is `webui.html` with `{{keys}}`.
 - **Prompts:** `prompts/soul.txt` (about 2 KB, story and turn flow), `prompts/heartbeat.md` (under 1 KB),

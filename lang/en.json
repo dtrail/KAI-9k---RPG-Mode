@@ -1,5 +1,8 @@
 {
   "_language": "English",
+  "more_entries": "… and {n} more",
+  "back_to_scene": "↩ Back to the scene",
+  "upgrade": "Upgrade",
   "tab_action": "⚡ Action",
   "tab_character": "🧬 Character",
   "tab_inventory": "🎒 Inventory",
@@ -99,7 +102,7 @@
   "scene": "Scene",
   "scene_error": "The scene could not be read/saved: {err}",
   "pictures": "Pictures",
-  "img_no_webui": "Pictures skipped: the WebUI is not running (button 'Start WebUI' in the Settings tab).",
+  "img_no_webui": "Pictures skipped: the WebUI is not running (button 'Start WebUI' under Settings).",
   "img_skipped": "Pictures skipped: {detail}",
   "code_guard": "Code guard",
   "code_changed": "The game code was changed during play and restored automatically: {list}",
