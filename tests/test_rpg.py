@@ -631,7 +631,7 @@ class VisualNovelTests(unittest.TestCase):
         by = {i["key"]: i for i in items}
         self.assertEqual(by["loc:safehouse"]["prompt"], "rusty safehouse, bunk bed")
         self.assertEqual(by["char:mira"]["prompt"], "a woman, feminine face, female, woman, silver undercut")
-        self.assertEqual(by["char:dex"]["prompt"], "man")
+        self.assertEqual(by["char:dex"]["prompt"], "a man, masculine face, male")
         self.assertEqual(len(items), 4)  # place + Mira + player + Dex
 
     def test_images_off_means_no_requests(self):

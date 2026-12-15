@@ -57,7 +57,7 @@ Talk to me in my language. Run the commands yourself with the shell tool; show m
    `pip install -r /root/rpg/requirements.txt` (if pip refuses: add `--break-system-packages`),
    or `apt-get install -y python3-fastapi python3-uvicorn python3-pydantic`.
 3. Save: `python3 /root/rpg/engine.py init` (never overwrites an existing game in `/root/rpg_save/`).
-4. WebUI: `bash /root/rpg/start_webui.sh`, then check `python3 /root/rpg/hud.py --check` (should end with OK).
+4. WebUI: `bash /root/rpg/start_webui.sh`, then check `python3 /root/rpg/hud.py --check` (should print OK).
 5. Now explain what I must do by hand, step by step:
    a) Show the full content of `/root/rpg/prompts/soul.txt` in ONE code block and tell me to paste it into Kai's Soul / system instructions (replacing the old one).
    b) Show the full content of `/root/rpg/prompts/heartbeat.md` in ONE code block and tell me to enable the Heartbeat in Kai's agent settings and paste it there.

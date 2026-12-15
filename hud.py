@@ -206,7 +206,8 @@ def webui_running():
 
 VISUALS_PATH = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
 GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "woman", "female": "woman",
-                "frau": "woman", "d": "androgynous person", "n": "androgynous person"}
+                "frau": "woman", "männlich": "man", "maennlich": "man", "weiblich": "woman",
+                "d": "androgynous person", "n": "androgynous person"}
 
 
 def subject_key(name):
@@ -310,7 +311,7 @@ def portrait_item(name, tag_parts, player=None):
     gender = known_gender(key, name, tag_parts, player)
     if not look:
         style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
-        look = ", ".join(x for x in (gender or "person", style) if x)
+        look = ", ".join(x for x in (GENDER_LEAD.get(gender, gender or "person"), style) if x)
     elif gender in GENDER_LEAD:
         # Free picture models drift to androgynous/female faces in neon styles, even with "male" in the
         # middle of the prompt. The gender must lead, stated plainly and with the face it implies.

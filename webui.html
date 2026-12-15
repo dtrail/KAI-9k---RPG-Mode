@@ -437,11 +437,15 @@ loadCharacters();
 async function restartWebui() {
     const st = document.getElementById('restart-status');
     st.textContent = T.w_restarting;
+    let before = null;
+    try { before = (await (await fetch('/api/boot', {cache: 'no-store'})).json()).boot; } catch (e) {}
     try { await fetch('/api/restart', {method: 'POST'}); } catch (e) {}
-    await new Promise(r => setTimeout(r, 2500));
-    for (let i = 0; i < 30; i++) {
-        try { const r = await fetch('/api/latest_scene', {cache: 'no-store'}); if (r.status < 500) { location.reload(); return; } } catch (e) {}
+    for (let i = 0; i < 40; i++) {
         await new Promise(r => setTimeout(r, 1000));
+        try {
+            const now = (await (await fetch('/api/boot', {cache: 'no-store'})).json()).boot;
+            if (now && now !== before) { location.reload(); return; }
+        } catch (e) {}
     }
     st.textContent = T.w_restart_failed;
 }

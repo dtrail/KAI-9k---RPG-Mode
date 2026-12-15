@@ -16,7 +16,8 @@ up() { python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.5); sys.
 
 if [ "$1" = "restart" ]; then
     [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
-    sleep 1
+    i=0  # wait until the old server has released the port (shutdown can take a few seconds)
+    while up && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 elif up; then
     echo "WebUI already running: http://127.0.0.1:$PORT/"
     exit 0

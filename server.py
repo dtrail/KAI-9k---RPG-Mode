@@ -1113,11 +1113,25 @@ def api_reset_character_voices(data: dict):
     return {"success": True, "character": chars[key]}
 
 
+BOOT_ID = str(int(__import__("time").time() * 1000))
+
+
+@app.get("/api/boot")
+def api_boot():
+    """Changes on every start: the WebUI reloads once the restarted server answers."""
+    return {"boot": BOOT_ID}
+
+
 @app.post("/api/restart")
 def api_restart():
     """Restart the WebUI (new code after an update). The script runs detached, so it survives this process."""
     import subprocess
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_webui.sh")
+    try:  # the script stops the PID in webui.pid: make sure that is really this server
+        with open(os.path.join(rpgpaths.SAVE_DIR, "webui.pid"), "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
     subprocess.Popen(["sh", "-c", f"sleep 1; sh '{script}' restart"], start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     return {"success": True}
