@@ -964,8 +964,8 @@ class CharacterCreationTests(unittest.TestCase):
 
     def test_buttons_carry_their_event_name(self):
         b = hud.button("Reisen", "travel", data={"to": "markt"})
-        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt"})
-        self.assertEqual(hud.button("X", "flee")["action"]["data"], {"action": "flee"})
+        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt", "gm": hud.GM_REMINDER})
+        self.assertEqual(hud.button("X", "flee")["action"]["data"]["action"], "flee")
 
 
 class LanguageTests(unittest.TestCase):
@@ -1154,7 +1154,7 @@ class NormalChatVnTests(unittest.TestCase):
         first = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"]
         out, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: One.")
         self.assertIn("same scene text as before", err)
-        self.assertNotIn("/tmp/scene.txt", out)  # only a note to the GM, the HUD stays clean
+        self.assertNotIn("not voiced again", out)  # only a note to the GM, the HUD stays clean
         self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], first)  # not re-sent to the WebUI
         _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: Two.")
         self.assertEqual(err, "")
@@ -1179,6 +1179,15 @@ class MapVersionTests(unittest.TestCase):
         for st in (en, de):
             st["character_created"] = True
         self.assertNotEqual(mapview.version(en), mapview.version(de))  # Kai must not show the cached English map
+
+
+class TurnReminderTests(unittest.TestCase):
+    def test_game_buttons_carry_the_turn_reminder(self):
+        b = hud.button("Go", "free_action", collect=["free_action"])
+        self.assertEqual(b["action"]["data"]["gm"], hud.GM_REMINDER)
+        self.assertIn("hud.py", hud.GM_REMINDER)
+        for ev in ("set_language", "create_character"):  # passed to engine.py verbatim
+            self.assertNotIn("gm", hud.button("x", ev)["action"]["data"])
 
 
 class NewGameTests(unittest.TestCase):

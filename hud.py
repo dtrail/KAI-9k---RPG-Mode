@@ -149,10 +149,21 @@ def text(value, style=None, bold=None, color=None):
     return n
 
 
+# Kai puts a button's data into the model's next message ("Responded with: action: x, gm: …").
+# Small models follow the newest message far better than the soul: after a few turns Gemini
+# stopped running any tool and invented HUDs. So every game button carries the turn reminder.
+GM_REMINDER = ("run tools first: update state.json, write NEW /tmp/scene.txt, run hud.py; "
+               "answer ONLY with that kai-ui block")
+NO_REMINDER = {"set_language", "create_character"}  # their whole answer is passed to engine.py
+
+
 def button(label, event, variant="outlined", data=None, collect=None, enabled=True):
     # Kai drops the event name when a button sends data ("Responded with: to: markt"),
     # so the event always travels inside the data as "action".
-    action = {"type": "callback", "event": event, "data": {"action": event, **(data or {})}}
+    payload = {"action": event, **(data or {})}
+    if event not in NO_REMINDER:
+        payload["gm"] = GM_REMINDER
+    action = {"type": "callback", "event": event, "data": payload}
     if collect:
         action["collectFrom"] = collect
     n = {"type": "button", "label": label, "action": action, "variant": variant}
