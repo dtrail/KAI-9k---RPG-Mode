@@ -1,56 +1,50 @@
 {
   "campaign": "World Name",
+  "ruleset": "neon_ash_lite",
   "paused": true,
   "character_created": false,
   "world_tick": 0,
   "world_time": "Day 1, 08:00",
   "player": {
-    "name": "Character Name",
-    "archetype": "Class / Role",
-    "gender": "männlich / weiblich / divers — beim Setup setzen",
-    "hp": 12,
-    "max_hp": 12,
-    "essence": 6.0,
-    "max_essence": 6.0,
-    "edge": 2,
-    "max_edge": 3,
-    "armor": 0,
-    "credits": 100,
-    "xp": 0,
+    "name": "Runner",
+    "handle": "",
+    "role": "",
+    "gender": "",
+    "look": "",
     "stats": {
-      "KOER": 0,
+      "BODY": 0,
       "REF": 0,
-      "TEC": 0,
-      "VER": 0,
-      "PRAE": 0
+      "TECH": 0,
+      "MIND": 0,
+      "PRES": 0
     },
     "skills": {},
-    "conditions": [],
-    "cyberware": [],
-    "inventory": [
-      {
-        "name": "Stimpack",
-        "type": "consumable",
-        "qty": 1,
-        "effect": "Heilt 1d6+2 HP",
-        "value": 60
-      }
-    ],
+    "hp": 10,
+    "max_hp": 10,
+    "armor": 0,
+    "luck": {
+      "cur": 3,
+      "max": 3
+    },
+    "credits": 0,
+    "xp": 0,
+    "inventory": [],
     "equipped": {
-      "head": null,
-      "body": null,
-      "hands": null,
-      "deck": null
-    }
+      "weapon": null,
+      "armor": null
+    },
+    "cyberware": [],
+    "conditions": []
   },
   "location": {
     "name": "Starting Location",
     "danger_level": 1,
     "notes": ""
   },
+  "discovered_sectors": [],
   "quests": [],
   "factions": {},
   "pending_events": [],
-  "log_entries": [],
-  "available_jobs": []
+  "available_jobs": [],
+  "contacts": {}
 }

@@ -1,110 +1,40 @@
 {
   "campaign": "Neon Ash",
-  "ruleset": "neon_ash_red",
+  "ruleset": "neon_ash_lite",
   "paused": true,
   "character_created": false,
   "world_tick": 0,
   "world_time": "2089-11-14 08:00",
   "player": {
-    "name": "Name",
-    "handle": "Handle",
-    "role": "Netrunner",
-    "role_rank": 4,
-    "gender": "male",
+    "name": "Runner",
+    "handle": "",
+    "role": "",
+    "gender": "",
+    "look": "",
     "stats": {
-      "INT": 6,
-      "REF": 6,
-      "DEX": 5,
-      "TECH": 7,
-      "COOL": 5,
-      "WILL": 6,
-      "LUCK": 5,
-      "MOVE": 5,
-      "BODY": 5,
-      "EMP": 6
+      "BODY": 0,
+      "REF": 0,
+      "TECH": 0,
+      "MIND": 0,
+      "PRES": 0
     },
-    "hp": 40,
-    "max_hp": 40,
+    "skills": {},
+    "hp": 10,
+    "max_hp": 10,
+    "armor": 0,
     "luck": {
-      "cur": 5,
-      "max": 5
+      "cur": 3,
+      "max": 3
     },
-    "humanity": 58,
-    "max_humanity": 58,
-    "ip": 0,
-    "credits": 500,
-    "armor": {
-      "head": null,
-      "body": {
-        "name": "Kevlar jacket",
-        "sp": 7,
-        "max_sp": 7
-      }
-    },
-    "skills": {
-      "Interface": 4,
-      "Perception": 4,
-      "Evasion": 3,
-      "Stealth": 4,
-      "Handgun": 3,
-      "Basic Tech": 4,
-      "Electronics/Security": 4,
-      "Research": 4,
-      "Streetwise": 3,
-      "Persuasion": 2,
-      "First Aid": 2,
-      "Athletics": 2,
-      "Education": 3,
-      "Concentration": 3
-    },
-    "cyberware": [
-      {
-        "name": "Neural link",
-        "humanity_cost": 2,
-        "effect": "required for a cyberdeck"
-      }
-    ],
-    "inventory": [
-      {
-        "name": "Stimpack",
-        "type": "consumable",
-        "qty": 2,
-        "effect": "Heals 2d6 HP",
-        "value": 50
-      },
-      {
-        "name": "Medium pistol",
-        "type": "weapon",
-        "slot": "hands",
-        "effect": "2d6, magazine 12",
-        "value": 50
-      },
-      {
-        "name": "Cheap commlink",
-        "type": "gear",
-        "effect": "communication",
-        "value": 20
-      }
-    ],
+    "credits": 0,
+    "xp": 0,
+    "inventory": [],
     "equipped": {
-      "head": null,
-      "body": {
-        "name": "Kevlar jacket",
-        "bonus": "SP 7"
-      },
-      "hands": null,
-      "deck": {
-        "name": "Cyberdeck (basic)",
-        "bonus": "7 program slots"
-      }
+      "weapon": null,
+      "armor": null
     },
-    "programs": [
-      "Sword (3d6 vs ICE)",
-      "Armor (-4 damage)",
-      "Eraser (+2 stealth)"
-    ],
-    "conditions": [],
-    "death_saves": 0
+    "cyberware": [],
+    "conditions": []
   },
   "location": {
     "name": "Safehouse – Sector 1",
@@ -185,8 +115,8 @@
         "visited": false
       },
       {
-        "id": "arasaka",
-        "name": "Arasaka relay – Sector 2",
+        "id": "shirai",
+        "name": "Shirai relay – Sector 2",
         "type": "corp",
         "x": 22,
         "y": 20,
@@ -254,7 +184,7 @@
       ],
       [
         "bahnhof",
-        "arasaka"
+        "shirai"
       ],
       [
         "bahnhof",
@@ -269,11 +199,11 @@
   "quests": [],
   "factions": {
     "Kurogane_Corp": 0,
-    "Arasaka": 0,
+    "Shirai_Corp": 0,
     "Rust_Angels": 0,
     "Fixer_Network": 0
   },
   "pending_events": [],
-  "log_entries": [],
-  "available_jobs": []
+  "available_jobs": [],
+  "contacts": {}
 }

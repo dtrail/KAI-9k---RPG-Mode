@@ -3,7 +3,7 @@
 The HUD is built from state.json by this script, never improvised by the
 model, so it looks the same no matter which model/provider is active.
 
-Usage (the GM copies stdout verbatim into its answer):
+Normal turns go through turn.py (scene as plain text -> this script). Direct use:
     python3 /root/rpg/hud.py --scene "Ein-Satz-Fokus" \
         --actions '[{"label":"Fliehen","event":"flee"},{"label":"Hacken (TEC)","event":"hack"}]' \
         [--narration-file /tmp/scene.txt | --narration "[Narrator]: ..."] \
@@ -45,7 +45,7 @@ import scene_tags  # noqa: E402
 TAB_KEYS = ["action", "character", "inventory", "quests", "map", "settings"]
 TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "inventory", "karte": "map",
                "audio": "settings", "tts": "settings", "einstellungen": "settings"}
-SLOT_KEYS = {"head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
+SLOT_KEYS = {"armor": "slot_armor", "head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
              "hands_weapon": "slot_hands", "weapon": "slot_weapon", "deck": "slot_deck", "cyberdeck": "slot_deck"}
 NARRATOR_TAGS = scene_tags.NARRATOR_ALIASES
 t = i18n.t
@@ -131,6 +131,7 @@ def view(st):
         "max_humanity": p.get("max_humanity"), "programs": p.get("programs") or [],
         "role": p.get("role") or p.get("archetype"), "role_rank": p.get("role_rank"),
         "handle": p.get("handle"), "red": str(st.get("ruleset", "")).startswith("neon_ash_red"),
+        "lite": st.get("ruleset") == "neon_ash_lite", "contacts": st.get("contacts") or {},
         "state": st,
     }
 
@@ -152,15 +153,17 @@ def text(value, style=None, bold=None, color=None):
 # Kai puts a button's data into the model's next message ("Responded with: action: x, gm: …").
 # Small models follow the newest message far better than the soul: after a few turns Gemini
 # stopped running any tool and invented HUDs. So every game button carries the turn reminder.
-GM_REMINDER = ("run tools first: update state.json, write NEW /tmp/scene.txt, run hud.py; "
-               "answer ONLY with that kai-ui block")
+GM_REMINDER = ("first the engine.py commands this needs, then turn.py with THIS turn's scene; "
+               "answer ONLY with its kai-ui block")
 NO_REMINDER = {"set_language", "create_character"}  # their whole answer is passed to engine.py
 
 
-def button(label, event, variant="outlined", data=None, collect=None, enabled=True):
+def button(label, event, variant="outlined", data=None, collect=None, enabled=True, run=None):
     # Kai drops the event name when a button sends data ("Responded with: to: markt"),
-    # so the event always travels inside the data as "action".
+    # so the event always travels inside the data as "action". `run` = the exact engine command.
     payload = {"action": event, **(data or {})}
+    if run:
+        payload["run"] = "python3 /root/rpg/engine.py " + run
     if event not in NO_REMINDER:
         payload["gm"] = GM_REMINDER
     action = {"type": "callback", "event": event, "data": payload}
@@ -447,14 +450,9 @@ def tab_action(v, scene, actions, narration, image=None, urls=None):
                "placeholder": t("free_action_hint", name=v["name"])})
     ch.append({"type": "row", "children": [
         button(t("do_it"), "free_action", "filled", collect=["free_action"]),
-        button(t("resume") if v["paused"] else t("pause"), "toggle_pause", "text"),
+        button(t("resume") if v["paused"] else t("pause"), "toggle_pause", "text", run="toggle"),
     ]})
     return ch
-
-
-def _skill_table():
-    path = os.path.join(rpgpaths.RPG_ROOT, "data", "skills.json")
-    return {k: x for k, x in (rpgpaths.load_json(path, {}) or {}).items() if not k.startswith("_")}
 
 
 def tab_character(v, urls=None):
@@ -466,22 +464,14 @@ def tab_character(v, urls=None):
         avatar["imageUrl"] = portrait
     ch.append({"type": "row", "children": [avatar, {"type": "column", "children": [
         text(v["name"], "title")] + ([text(who, "caption")] if who else [])}]})
+    if v["lite"]:
+        return ch + lite_character(v)
     if v["stats"]:
         ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")],
                    "rows": [[k, str(x) if v["red"] else signed(x)] for k, x in v["stats"].items()]})
     ch.append(text(t("skills"), "title"))
-    if v["red"] and v["skills"]:
-        import engine
-        table = _skill_table()
-        rows = []
-        for k, x in sorted(v["skills"].items(), key=lambda kv: -_num(kv[1])):
-            stat = engine.resolve_skill(k, table)[1].get("stat")
-            base = _num(v["stats"].get(stat)) if stat else 0
-            rows.append([k, str(x), f"{stat} → {int(base + _num(x))}" if stat else "–"])
-        ch.append({"type": "table", "headers": [t("h_skill"), t("h_level"), t("h_roll")], "rows": rows})
-    else:
-        ch.append({"type": "list", "items": [text(f"{k}: {signed(x)}") for k, x in v["skills"].items()]
-                   or [text(t("no_skills"))]})
+    ch.append({"type": "list", "items": [text(f"{k}: {signed(x)}") for k, x in v["skills"].items()]
+               or [text(t("no_skills"))]})
     if v["humanity"] is not None:
         ch.append(text(t("humanity_line", cur=v["humanity"], max=v["max_humanity"] or "?",
                          emp=int(_num(v["humanity"]) // 10)), "caption",
@@ -509,11 +499,42 @@ def tab_character(v, urls=None):
     return ch
 
 
+def lite_character(v):
+    """Neon Ash Lite: 5 attributes, 10 skills with the value you roll, upgrade buttons."""
+    import engine
+    stats = v["stats"]
+    ch = [{"type": "table", "headers": [t("h_stat"), t("h_value")],
+           "rows": [[t("stat_" + k), signed(stats.get(k, 0))] for k in engine.STATS]},
+          text(t("skills"), "title")]
+    p = v["state"].get("player") or {}
+    rows, ups = [], []
+    xp = int(_num(v["xp"]) or 0)
+    for sid, info in engine.load_skills().items():
+        lvl = int(_num(v["skills"].get(sid, 0)))
+        gear, _ = engine.gear_bonus(p, sid)
+        total = int(_num(stats.get(info["stat"], 0))) + lvl + gear
+        rows.append([engine.skill_label(sid), str(lvl), t("stat_" + info["stat"]) + " " + signed(total)])
+        if lvl < engine.SKILL_MAX and xp >= lvl + 1:
+            ups.append(button(t("upgrade_to", skill=engine.skill_label(sid), lvl=lvl + 1, cost=lvl + 1),
+                              "upgrade_skill", "outlined", data={"skill": sid}, run=f'upgrade "{sid}"'))
+    ch.append({"type": "table", "headers": [t("h_skill"), t("h_level"), t("h_roll")], "rows": rows})
+    ch.append(text(t("roll_hint"), "caption", color="secondary"))
+    if v["conditions"]:
+        ch.append(text(t("conditions", list=fmt(v["conditions"])), "caption", color="error"))
+    ch.append(text(t("xp_line", xp=xp), "caption"))
+    if ups:
+        ch.append({"type": "column", "children": ups})
+    return ch
+
+
 def item_card(item):
     if isinstance(item, dict):
         name = item.get("name", t("item"))
         itype = item.get("type", "gear")
-        effect = item.get("effect") or item.get("bonus") or item.get("desc") or ""
+        effect = item.get("effect") or item.get("desc") or item.get("damage") or (
+            f"+{item['heal']} HP" if item.get("heal") else "") or (t("badge_armor", v=item["armor"]) if item.get("armor") else "")
+        if isinstance(effect, dict):
+            effect = fmt(effect)
         price = item.get("value", item.get("price"))
         details = " • ".join(str(x) for x in (effect, f"{price} Cr" if price is not None else None) if x)
         qty = f"{item['qty']}x " if item.get("qty") else ""
@@ -523,9 +544,9 @@ def item_card(item):
         name, desc = str(item).split(" (")[0], str(item)
         itype, slot = ("consumable" if "stim" in str(item).lower() else "gear"), None
     if itype == "consumable":
-        main = button(t("use"), "use_item", "filled", data={"item": name})
-    elif slot:
-        main = button(t("equip"), "equip_item", "tonal", data={"item": name})
+        main = button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use "{name}"')
+    elif slot or itype in ("weapon", "armor"):
+        main = button(t("equip"), "equip_item", "tonal", data={"item": name}, run=f'equip "{name}"')
     else:
         main = button(t("item_action"), "action_with_item", "outlined", data={"item": name})
     copy = {"type": "button", "label": t("copy"), "variant": "text",
@@ -552,9 +573,11 @@ def tab_inventory(v):
     ch.append(text(t("cyberware") + ess, "title"))
     cyber = []
     for c in v["cyberware"]:
-        if isinstance(c, dict):
+        if isinstance(c, dict) and ("essence_cost" in c or "humanity_cost" in c):
             cost = t("essence_cost", v=c["essence_cost"]) if "essence_cost" in c else t("humanity_cost", v=c.get("humanity_cost", 0))
             cyber.append(text(f"{c.get('name')} ({cost} | {c.get('effect', '')})"))
+        elif isinstance(c, dict):
+            cyber.append(text(f"{c.get('name')}" + (f" – {c['effect']}" if c.get("effect") else "")))
         else:
             cyber.append(text(str(c)))
     ch.append({"type": "list", "items": cyber or [text(t("no_cyberware"))]})
@@ -581,6 +604,9 @@ def tab_quests(v):
                         q.get("title") or q.get("name") or t("quest"), sev))
     if not v["quests"]:
         ch.append(text(t("no_quests"), "body"))
+    if v["contacts"]:
+        ch.append(text(t("contacts"), "title"))
+        ch.append({"type": "list", "items": [text(f"{k}: {fmt(x)}") for k, x in v["contacts"].items()]})
     for job in v["jobs"]:
         title = job.get("title", t("quest")) if isinstance(job, dict) else str(job)
         ch.append({"type": "card", "children": [
@@ -629,7 +655,8 @@ def tab_map(v):
         if targets:
             ch.append({"type": "column", "children": [
                 button(t("travel_button", name=n["name"], ticks=ticks) + (t("travel_legs", legs=legs) if legs > 1 else ""),
-                       "travel", "outlined", data={"to": n["id"]}) for ticks, legs, n in targets]})
+                       "travel", "outlined", data={"to": n["id"]}, run=f'travel "{n["id"]}"')
+                for ticks, legs, n in targets]})
         else:
             ch.append(text(t("no_route"), "caption", color="secondary"))
         return ch
@@ -682,13 +709,13 @@ def scene_warning(narration):
     then the HUD shows no story and the WebUI can't voice the turn."""
     msg = None
     if not (narration or "").strip():
-        msg = ("no scene text (fine for a menu-only HUD). For a new scene pass --narration-file /tmp/scene.txt, "
+        msg = ("no scene text (fine for a menu-only HUD). A new scene goes through turn.py, "
                "otherwise nothing is voiced. Still answer with this HUD.")
     else:
         last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
         if last.get("text") and scene_tags.normalize_scene(narration) == last["text"]:
             msg = ("same scene text as before, not voiced again (fine if you only re-created the HUD). "
-                   "Next turn, overwrite /tmp/scene.txt with the new scene first. Still answer with this HUD.")
+                   "Next turn, pass the NEW scene to turn.py. Still answer with this HUD.")
     if msg:
         print("GM NOTE: " + msg, file=sys.stderr)
     return msg and ("stale" if msg.startswith("same scene text") else "missing")
@@ -763,7 +790,7 @@ def main(argv=None):
         # A character exists: never offer the form (submitting it would overwrite the running game).
         who = (st0.get("player") or {}).get("name", "?") if isinstance(st0.get("player"), dict) else "?"
         print(f"GM NOTE: character {who} already exists, the game is running. No character creation: "
-              "continue the story with a normal turn (new /tmp/scene.txt, hud.py). New game only if the "
+              "continue the story with a normal turn (turn.py with the new scene). New game only if the "
               "player asks: engine.py newgame.", file=sys.stderr)
         a.create = False
 
@@ -855,7 +882,7 @@ def creation_form():
     ch = [text(t("new_character"), "headline")]
     if draft.get("errors"):
         ch.append(alert(" ".join(draft["errors"]), t("fix_errors"), "error"))
-    ids = ["cc_name", "cc_handle", "cc_gender", "cc_role"] + ["cc_" + k for k in engine.STAT_KEYS] + ["cc_look"]
+    ids = ["cc_name", "cc_handle", "cc_gender", "cc_role"] + ["cc_" + k for k in engine.STATS] + ["cc_look"]
     ch.append({"type": "card", "children": [
         {"type": "text_input", "id": "cc_name", "label": t("f_name"), "value": val.get("cc_name", "")},
         {"type": "text_input", "id": "cc_handle", "label": t("f_handle"), "value": val.get("cc_handle", "")},
@@ -865,9 +892,11 @@ def creation_form():
     ]})
     sliders = [text(t("stats_title"), "title"),
                alert(t("stats_hint", total=engine.STAT_POINTS), t("stats_points"), "info")]
-    for k in engine.STAT_KEYS:
-        sliders.append({"type": "slider", "id": "cc_" + k, "label": f"{k} · {t('stat_' + k)}",
-                        "min": 2, "max": 8, "step": 1, "value": _num(val.get("cc_" + k, 6)) or 6})
+    start = dict(zip(engine.STATS, (1, 1, 1, 1, 0)))  # sums to STAT_POINTS
+    for k in engine.STATS:
+        sliders.append({"type": "slider", "id": "cc_" + k, "label": t("stat_" + k) + " · " + t("stat_" + k + "_hint"),
+                        "min": engine.STAT_MIN, "max": engine.STAT_MAX, "step": 1,
+                        "value": int(_num(val.get("cc_" + k, start[k]), start[k]))})
     ch.append({"type": "card", "children": sliders})
     ch.append({"type": "card", "children": [
         {"type": "text_input", "id": "cc_look", "label": t("f_look"), "placeholder": t("f_look_hint"),

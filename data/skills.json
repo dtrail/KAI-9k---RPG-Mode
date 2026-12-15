@@ -1,55 +1,43 @@
 {
-  "_info": "Canonical skill id (English) -> stat. 'de' = German name. x2 = double IP cost. Saves may store the skill under either name; engine.py resolves both.",
-  "Perception": {"stat": "INT", "group": "awareness", "de": "Wahrnehmung"},
-  "Concentration": {"stat": "WILL", "group": "awareness", "de": "Konzentration"},
-  "Lip Reading": {"stat": "INT", "group": "awareness", "de": "Lippenlesen"},
-  "Tracking": {"stat": "INT", "group": "awareness", "de": "Spurensuche"},
-  "Athletics": {"stat": "DEX", "group": "body", "de": "Athletik"},
-  "Evasion": {"stat": "DEX", "group": "body", "de": "Ausweichen"},
-  "Acrobatics": {"stat": "DEX", "group": "body", "de": "Akrobatik"},
-  "Endurance": {"stat": "WILL", "group": "body", "de": "Ausdauer"},
-  "Resist Torture/Drugs": {"stat": "WILL", "group": "body", "de": "Widerstand"},
-  "Stealth": {"stat": "DEX", "group": "body", "de": "Heimlichkeit"},
-  "Drive": {"stat": "REF", "group": "control", "de": "Fahren"},
-  "Pilot": {"stat": "REF", "group": "control", "de": "Pilot", "x2": true},
-  "Education": {"stat": "INT", "group": "education", "de": "Bildung"},
-  "Bureaucracy": {"stat": "INT", "group": "education", "de": "Bürokratie"},
-  "Accounting": {"stat": "INT", "group": "education", "de": "Buchhaltung"},
-  "Cryptography": {"stat": "INT", "group": "education", "de": "Kryptographie"},
-  "Deduction": {"stat": "INT", "group": "education", "de": "Deduktion"},
-  "Research": {"stat": "INT", "group": "education", "de": "Recherche"},
-  "Streetwise": {"stat": "INT", "group": "education", "de": "Straßenwissen"},
-  "Tactics": {"stat": "INT", "group": "education", "de": "Taktik"},
-  "Local Expert": {"stat": "INT", "group": "education", "de": "Ortskenntnis"},
-  "Language": {"stat": "INT", "group": "education", "de": "Sprache"},
-  "Science": {"stat": "INT", "group": "education", "de": "Wissenschaft"},
-  "Brawling": {"stat": "DEX", "group": "melee", "de": "Faustkampf"},
-  "Martial Arts": {"stat": "DEX", "group": "melee", "de": "Kampfsport", "x2": true},
-  "Melee Weapon": {"stat": "DEX", "group": "melee", "de": "Nahkampfwaffen"},
-  "Handgun": {"stat": "REF", "group": "ranged", "de": "Pistole"},
-  "Shoulder Arms": {"stat": "REF", "group": "ranged", "de": "Schulterwaffen"},
-  "Heavy Weapons": {"stat": "REF", "group": "ranged", "de": "Schwere Waffen", "x2": true},
-  "Autofire": {"stat": "REF", "group": "ranged", "de": "Autofeuer", "x2": true},
-  "Archery": {"stat": "REF", "group": "ranged", "de": "Bogenschießen"},
-  "Bribery": {"stat": "COOL", "group": "social", "de": "Bestechen"},
-  "Conversation": {"stat": "EMP", "group": "social", "de": "Gesprächsführung"},
-  "Human Perception": {"stat": "EMP", "group": "social", "de": "Menschenkenntnis"},
-  "Interrogation": {"stat": "COOL", "group": "social", "de": "Verhören"},
-  "Persuasion": {"stat": "COOL", "group": "social", "de": "Überreden"},
-  "Trading": {"stat": "COOL", "group": "social", "de": "Feilschen"},
-  "Etiquette": {"stat": "COOL", "group": "social", "de": "Etikette"},
-  "Intimidation": {"stat": "COOL", "group": "social", "de": "Einschüchtern"},
-  "Performance": {"stat": "COOL", "group": "social", "de": "Auftreten"},
-  "Electronics/Security": {"stat": "TECH", "group": "technique", "de": "Elektronik/Security", "x2": true},
-  "Cybertech": {"stat": "TECH", "group": "technique", "de": "Cybertechnik"},
-  "First Aid": {"stat": "TECH", "group": "technique", "de": "Erste Hilfe"},
-  "Forgery": {"stat": "TECH", "group": "technique", "de": "Fälschen"},
-  "Basic Tech": {"stat": "TECH", "group": "technique", "de": "Basistechnik"},
-  "Vehicle Tech": {"stat": "TECH", "group": "technique", "de": "Fahrzeugtechnik"},
-  "Weaponstech": {"stat": "TECH", "group": "technique", "de": "Waffentechnik"},
-  "Pick Lock": {"stat": "TECH", "group": "technique", "de": "Schlösser knacken"},
-  "Pick Pocket": {"stat": "TECH", "group": "technique", "de": "Taschendiebstahl"},
-  "Demolitions": {"stat": "TECH", "group": "technique", "de": "Sprengstoff", "x2": true},
-  "Medicine": {"stat": "TECH", "group": "technique", "de": "Medizin", "x2": true},
-  "Interface": {"stat": "INT", "group": "role", "de": "Interface", "role": "Netrunner"}
+  "_doc": "Neon Ash Lite: 10 skills (0-4). Check = 2d6 + attribute + skill (+ gear bonus) vs DV.",
+  "Melee": {
+    "stat": "BODY",
+    "de": "Nahkampf"
+  },
+  "Athletics": {
+    "stat": "BODY",
+    "de": "Athletik"
+  },
+  "Shooting": {
+    "stat": "REF",
+    "de": "Schießen"
+  },
+  "Stealth": {
+    "stat": "REF",
+    "de": "Schleichen"
+  },
+  "Hacking": {
+    "stat": "TECH",
+    "de": "Hacken"
+  },
+  "Tech": {
+    "stat": "TECH",
+    "de": "Technik"
+  },
+  "Medicine": {
+    "stat": "MIND",
+    "de": "Medizin"
+  },
+  "Perception": {
+    "stat": "MIND",
+    "de": "Wahrnehmung"
+  },
+  "Persuasion": {
+    "stat": "PRES",
+    "de": "Überreden"
+  },
+  "Streetwise": {
+    "stat": "PRES",
+    "de": "Straßenwissen"
+  }
 }

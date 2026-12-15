@@ -8,8 +8,9 @@
 > WebUI, rulebook and voices follow it. Internal prompts are English now: **paste the new [`prompts/soul.txt`](prompts/soul.txt)
 > and [`prompts/heartbeat.md`](prompts/heartbeat.md) into Kai again** and start a new chat.
 
-> 🛠️ **Big update (Dec 2026):** a Cyberpunk-RED-style rulebook, a fog-of-war map, free voice options, portraits and backdrops,
-> and a visual-novel view in every HUD. Real-device testing in Kai is ongoing, so please report anything odd as an issue.
+> 🛠️ **Neon Ash Lite (Dec 2026):** smaller rules (5 attributes, 10 skills, 2d6), a much shorter soul and heartbeat, and
+> **one command per turn** (`turn.py`). Fast models like Gemini Flash Lite keep the game running instead of drowning in rules.
+> Paste the new soul and heartbeat, start a new chat and say "new game" (old saves are archived, not deleted).
 
 ---
 
@@ -18,8 +19,8 @@
 The **Kai 9000 Text-RPG Engine** turns your Kai sandbox into a persistent, turn-based roleplaying game with voiced scenes.
 The AI model is the Game Master (GM); scripts do everything that must be exact:
 
-- `engine.py` rolls the dice and applies the rules,
-- `hud.py` builds the in-chat HUD (`kai-ui`) from the save,
+- `engine.py` rolls the dice and keeps every number (HP, credits, items, quests): the GM never edits the save by hand,
+- `turn.py` takes the scene as plain text and prints the finished in-chat HUD (`kai-ui`, built by `hud.py`),
 - `server.py` runs an optional WebUI for voices, pictures and settings.
 
 The save (`state.json`) lives outside the code, so updates never touch your game.
@@ -81,7 +82,7 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
 
 The GM creates the save, starts the WebUI and shows the language picker, then the character form.
 
-> ⏳ **The first start takes a moment.** The model reads the handbook, creates the save and starts the WebUI before the first
+> ⏳ **The first start takes a moment.** The model creates the save and starts the WebUI before the first
 > HUD appears, and the first pictures are painted in the background. Give it a minute; later turns are faster.
 
 ---
@@ -115,44 +116,58 @@ budget, which a few evenings of play use up. Exact free limits change often; che
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
-2. The GM resolves it with `engine.py` (checks, damage, travel …) and updates the save.
-3. The GM writes the scene with speaker tags to `/tmp/scene.txt` and runs `hud.py`.
-4. The answer in the chat is **only the HUD block**. The scene is inside it as a visual novel:
+2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`. Every change (damage, money, items, quests, travel)
+   is a short `engine.py` command too, so nothing gets forgotten or counted twice.
+3. The GM writes the scene with speaker tags and passes it to **one command**:
+   ```
+   python3 /root/rpg/turn.py <<'EOF'
+   [Narrator]: Rain drums on the window.
+   [Mira|f|calm]: "You're late, runner."
+   ACTIONS: Take the chip | Ask about the job | Leave
+   LOG: Met Mira, she offers a job.
+   EOF
+   ```
+4. The answer in the chat is **only the HUD block** turn.py printed. The scene is inside it as a visual novel:
    - the place picture on top,
    - narrator text labelled **Narrator:** (in German **Erzähler:**),
    - every spoken line as a card with the speaker's name and portrait,
-   - then the actions and the free-action field.
-5. The WebUI voices exactly that scene.
+   - then the actions and the free-action field, and all tabs (character, inventory, quests, map, settings).
+5. The WebUI voices exactly that scene; the story log is written automatically.
 
-If the GM forgets the scene text or reuses the old one, `hud.py` reminds it (`GM NOTE`), and an old scene is never voiced twice.
+If the GM forgets the scene text or reuses the old one, the scripts remind it (`GM NOTE`), and an old scene is never voiced twice.
 
 **Pause / resume:** the button in the HUD (⚡ Action tab), or type "pause" / "resume". The heartbeat does nothing while paused.
 
 ---
 
-## 🌍 Rules: Neon Ash (Cyberpunk-RED-style) & custom worlds
+## 🌍 Rules: Neon Ash Lite & custom worlds
 
-- **Default setting: "Neon Ash"**, a gritty cyberpunk city with its own rulebook ([`rules.en.md`](rules.en.md) ·
-  [`rules.de.md`](rules.de.md)) based on the mechanics of *Cyberpunk RED* (in our own words, not official material):
-  - **1d10 + stat + skill vs. DV** (9 simple … 29 superhuman). A 10 explodes (+1d10), a 1 fumbles (−1d10).
-  - **10 stats** (INT, REF, DEX, TECH, COOL, WILL, LUCK, MOVE, BODY, EMP) and ~50 skills ([`data/skills.json`](data/skills.json)).
-  - **HP, wounds and death saves**, **armor SP with ablation**, critical injuries, headshots.
-  - **Humanity & cyberware**: every implant costs humanity, and EMP drops with it (cyberpsychosis below 20).
-  - **Luck pool**, **netrunning** (Interface, ICE, programs), **improvement points (IP)**, economy.
-- **The GM never does the maths.** `engine.py` handles every rule: `check "<Skill>" <DV>`, `damage 3d6 [head]`,
-  `deathsave`, `heal`, `luck`, `humanity`, `ip`, `upgrade`, `discover`, `travel`.
+Story first: the rules are short ([`rules.en.md`](rules.en.md) · [`rules.de.md`](rules.de.md), about 3 KB each).
+
+- **Checks:** **2d6 + attribute + skill (+ gear)** vs. DV **10** easy · **13** normal · **15** hard · **18** very hard.
+  Double six = critical success, double one = fumble. Roll only when failure is interesting; failure moves the story on.
+- **5 attributes** (−1 to +3): Body, Reflexes, Tech, Mind, Presence.
+- **10 skills** (0–4): Melee, Athletics, Shooting, Stealth, Hacking, Tech, Medicine, Perception, Persuasion, Streetwise.
+  Tools help automatically (cyberdeck +1 Hacking, medkit +1 Medicine …).
+- **6 roles:** Netrunner, Solo, Techie, Medtech, Fixer, Nomad, each with skills, gear, credits and a bit of cyberware.
+- **HP** = 10 + 2 × Body; armor subtracts from damage; at a third or less −1 on checks; at 0 HP you're down, not dead.
+- **Weapons:** light 1d6, medium/heavy 2d6, very heavy 3d6. **Luck:** 3 points for rerolls.
+- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (upgrade buttons in the Character tab).
+- **The GM never does the maths or edits the save.** `engine.py` has a short command for everything:
+  `status`, `check`, `attack`, `damage`, `heal`, `luck`, `credits`, `item add|use|remove`, `equip`, `quest`, `contact`,
+  `xp`, `upgrade`, `travel`, `discover`. It refuses what can't happen (not enough money, item not there).
 - **Custom worlds:** `engine.py init empty_world`, or ask the GM to generate a new world, rules and starting place.
-- Old saves without `"ruleset": "neon_ash_red"` keep working with the old 2d6 rules.
+- Saves from the older rule sets: start a new game (the engine says so; the old game is archived).
 
 ### 🧑‍🎤 Character creation
 
 The GM shows a language picker (English, Deutsch, or type any other language), then a fixed form (`hud.py --create`):
-name, street name, gender, role (10 roles with their own skills and gear), the 10 stats as sliders, and your look (for the portrait).
-`engine.py create` builds the character: HP, humanity, luck, skills, gear and cyberware.
+name, street name, gender, role, the 5 attributes as sliders and your look (for the portrait).
+`engine.py create` builds the character: HP, luck, skills, gear (weapon and armor equipped) and cyberware.
 
 > **Good to know:** Kai's in-chat UI is static. Fields can't react to each other and nothing is calculated live,
-> so a slider can't stop you from going over the 60 stat points. **When you submit, the stats are scaled to exactly 60**
-> and your priorities are kept (all maxed → all 6). No extra step; the GM just tells you what changed.
+> so a slider can't stop you from going over the 4 attribute points. **When you submit, the attributes are adjusted to
+> exactly 4** and your priorities are kept. No extra step; the GM just tells you what changed.
 
 ### 🌐 Languages
 
@@ -177,7 +192,7 @@ The **🗺️ Map** tab shows a city map that reveals itself as you play:
 
 - **The player character is never moved automatically**: not by the GM, not by the heartbeat, not by events.
 - Each leg of a route costs **2 ticks on foot, 1 tick by vehicle**.
-- Every leg gets a **travel roll** (1d10 + LUCK/2). If it fails, something happens on the way: ambush, checkpoint,
+- Every leg gets a **travel roll** (2d6; dangerous areas and walking make events likelier). Something may happen: ambush, checkpoint,
   gang turf, drone scan, accident, a street contact or a lucky find.
 - An event **interrupts the trip**: you are stuck on the road or at a place in between. You go on only if you choose to.
 
@@ -333,17 +348,17 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 🧩 For developers
 
-- **HUD:** `hud.py` builds the whole HUD from `state.json`; the model only pastes it.
-  ```bash
-  python3 /root/rpg/hud.py --scene "Mira waits." --narration-file /tmp/scene.txt \
-    --actions '[{"label":"Take the chip","event":"take_chip"}]' [--tab inventory]
-  ```
+- **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`LOG:`/`LOOK:`/`PLACE:`/`ALERT:`/`TAB:` lines from stdin,
+  writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
+  Menus without a new scene: `python3 /root/rpg/hud.py --tab inventory`.
+- **Buttons** carry `action` (event), `gm` (a one-line reminder of the turn flow) and, where it applies, `run` (the exact
+  `engine.py` command), so the model doesn't have to work out what an inventory or travel button means.
   Tabs: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
   Extra values from extended rule sets show up automatically in the Character tab.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
 - **Texts:** every player-facing text is in `lang/en.json` and `lang/de.json`; the WebUI page is `webui.html` with `{{keys}}`.
-- **Prompts:** `prompts/soul.txt` (core, fits Kai's 4000-character limit), `prompts/gm_handbook.md` (binding details),
-  `prompts/heartbeat.md`.
+- **Prompts:** `prompts/soul.txt` (about 2 KB, story and turn flow), `prompts/heartbeat.md` (under 1 KB),
+  `prompts/gm_handbook.md` (reference the GM reads only when needed: commands, buttons, new game).
 - **Tests:** `python3 -m unittest discover -s tests`.
 - **Branches:** bigger changes go to `dev` first and reach `master` after testing.
 

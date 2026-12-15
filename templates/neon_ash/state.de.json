@@ -1,110 +1,40 @@
 {
   "campaign": "Neon Ash",
-  "ruleset": "neon_ash_red",
+  "ruleset": "neon_ash_lite",
   "paused": true,
   "character_created": false,
   "world_tick": 0,
   "world_time": "2089-11-14 08:00",
   "player": {
-    "name": "Name",
-    "handle": "Straßenname",
-    "role": "Netrunner",
-    "role_rank": 4,
-    "gender": "male",
+    "name": "Runner",
+    "handle": "",
+    "role": "",
+    "gender": "",
+    "look": "",
     "stats": {
-      "INT": 6,
-      "REF": 6,
-      "DEX": 5,
-      "TECH": 7,
-      "COOL": 5,
-      "WILL": 6,
-      "LUCK": 5,
-      "MOVE": 5,
-      "BODY": 5,
-      "EMP": 6
+      "BODY": 0,
+      "REF": 0,
+      "TECH": 0,
+      "MIND": 0,
+      "PRES": 0
     },
-    "hp": 40,
-    "max_hp": 40,
+    "skills": {},
+    "hp": 10,
+    "max_hp": 10,
+    "armor": 0,
     "luck": {
-      "cur": 5,
-      "max": 5
+      "cur": 3,
+      "max": 3
     },
-    "humanity": 58,
-    "max_humanity": 58,
-    "ip": 0,
-    "credits": 500,
-    "armor": {
-      "head": null,
-      "body": {
-        "name": "Kevlar-Jacke",
-        "sp": 7,
-        "max_sp": 7
-      }
-    },
-    "skills": {
-      "Interface": 4,
-      "Wahrnehmung": 4,
-      "Ausweichen": 3,
-      "Heimlichkeit": 4,
-      "Pistole": 3,
-      "Basistechnik": 4,
-      "Elektronik/Security": 4,
-      "Recherche": 4,
-      "Straßenwissen": 3,
-      "Überreden": 2,
-      "Erste Hilfe": 2,
-      "Athletik": 2,
-      "Bildung": 3,
-      "Konzentration": 3
-    },
-    "cyberware": [
-      {
-        "name": "Neural-Link",
-        "humanity_cost": 2,
-        "effect": "Voraussetzung für das Cyberdeck"
-      }
-    ],
-    "inventory": [
-      {
-        "name": "Stimpack",
-        "type": "consumable",
-        "qty": 2,
-        "effect": "Heilt 2W6 HP",
-        "value": 50
-      },
-      {
-        "name": "Mittlere Pistole",
-        "type": "weapon",
-        "slot": "hands",
-        "effect": "2W6, Magazin 12",
-        "value": 50
-      },
-      {
-        "name": "Billiges Kommlink",
-        "type": "gear",
-        "effect": "Kommunikation",
-        "value": 20
-      }
-    ],
+    "credits": 0,
+    "xp": 0,
+    "inventory": [],
     "equipped": {
-      "head": null,
-      "body": {
-        "name": "Kevlar-Jacke",
-        "bonus": "SP 7"
-      },
-      "hands": null,
-      "deck": {
-        "name": "Cyberdeck (einfach)",
-        "bonus": "7 Programm-Slots"
-      }
+      "weapon": null,
+      "armor": null
     },
-    "programs": [
-      "Sword (3W6 gegen ICE)",
-      "Armor (-4 Schaden)",
-      "Eraser (+2 Tarnung)"
-    ],
-    "conditions": [],
-    "death_saves": 0
+    "cyberware": [],
+    "conditions": []
   },
   "location": {
     "name": "Safehouse – Sektor 1",
@@ -185,8 +115,8 @@
         "visited": false
       },
       {
-        "id": "arasaka",
-        "name": "Arasaka-Relais – Sektor 2",
+        "id": "shirai",
+        "name": "Shirai-Relais – Sektor 2",
         "type": "corp",
         "x": 22,
         "y": 20,
@@ -254,7 +184,7 @@
       ],
       [
         "bahnhof",
-        "arasaka"
+        "shirai"
       ],
       [
         "bahnhof",
@@ -269,11 +199,11 @@
   "quests": [],
   "factions": {
     "Kurogane_Corp": 0,
-    "Arasaka": 0,
+    "Shirai_Corp": 0,
     "Rostengel_Gang": 0,
     "Fixer_Netzwerk": 0
   },
   "pending_events": [],
-  "log_entries": [],
-  "available_jobs": []
+  "available_jobs": [],
+  "contacts": {}
 }

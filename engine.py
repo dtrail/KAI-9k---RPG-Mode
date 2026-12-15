@@ -1,31 +1,31 @@
-"""Rules engine for the GM. All commands read/write the save dir (rpgpaths.SAVE_DIR).
+"""Neon Ash Lite rules engine. The GM never edits state.json by hand: every change is a command.
 
-    python3 /root/rpg/engine.py init [neon_ash|empty_world]  # create save from a template (never overwrites)
-    python3 /root/rpg/engine.py newgame                  # archive the current game, fresh save, language picker
-    python3 /root/rpg/engine.py language <en|de|English|…>  # game language (before creation: world in that language)
-    python3 /root/rpg/engine.py check "<Skill>" [DV] [Mod]   # attribute + skill + 1d10 (crit/fumble)
-    python3 /root/rpg/engine.py roll <Mod> [DV]              # free roll
-    python3 /root/rpg/engine.py damage <dice> [head|body] [--ap] # damage vs player: armor SP, ablation, wounds
-    python3 /root/rpg/engine.py deathsave                    # death save (1d10 >= BODY = dead)
-    python3 /root/rpg/engine.py heal <HP> | luck <points> | humanity <loss> | ip <gain>
-    python3 /root/rpg/engine.py upgrade "<Skill>"            # spend IP (rules.md §10)
-    python3 /root/rpg/engine.py pause|unpause|toggle         # HUD event toggle_pause
-    python3 /root/rpg/engine.py create "<Responded with: …>"  # character from the hud.py --create form
-    python3 /root/rpg/engine.py discover "<place>"           # reveal a map node (fog of war)
-    python3 /root/rpg/engine.py travel "<place>" [--foot]    # ONLY on the player's own wish: route over
-                                                             # known places, travel events (LUCK helps)
+    python3 /root/rpg/engine.py status                         # where, health, money, gear, quests, contacts, events
+    python3 /root/rpg/engine.py check <skill|attribute> [DV] [mod]  # 2d6 + attribute + skill + gear
+    python3 /root/rpg/engine.py attack [weapon] [DV]          # player attacks: check + weapon damage
+    python3 /root/rpg/engine.py damage <dice|n> [--ap]        # player is hit (armor absorbs, --ap ignores it)
+    python3 /root/rpg/engine.py heal <dice|n>
+    python3 /root/rpg/engine.py luck [rest]                   # spend 1 luck = reroll; rest = refill
+    python3 /root/rpg/engine.py credits <+n|-n>
+    python3 /root/rpg/engine.py item add "<name>" [qty] [--type weapon|armor|consumable|tool|gear]
+                               [--damage 2d6] [--armor 1] [--heal 1d6] [--bonus Skill:1] [--effect "…"] [--value n]
+    python3 /root/rpg/engine.py item use|remove "<name>" [qty]
+    python3 /root/rpg/engine.py equip "<name>"                # weapon or armor
+    python3 /root/rpg/engine.py quest add "<title>" ["notes"] | done|fail "<title>" | note "<title>" "<notes>"
+    python3 /root/rpg/engine.py contact "<name>" "<who they are / what they want>"
+    python3 /root/rpg/engine.py xp <n> | upgrade "<skill>"
+    python3 /root/rpg/engine.py travel "<place>" [--foot]     # ONLY on the player's own wish
+    python3 /root/rpg/engine.py discover "<place>" | pause | unpause | toggle | roll <dice>
+    python3 /root/rpg/engine.py init | newgame | language <name> | create "<Responded with: …>"
 
-Saves with "ruleset": "neon_ash_red" use 1d10 (Cyberpunk-RED-style); older saves keep 2d6.
-Output is English (for the GM). Text the player sees (conditions, travel events, places) uses
-the game language via i18n.py.
+Output is English (for the GM). Text the player sees (items, quests, travel events) uses the game language.
 """
-import math
 import os
 import random
 import re
 import shutil
-import time
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import i18n  # noqa: E402
@@ -34,6 +34,16 @@ import rpgpaths  # noqa: E402
 
 STATE_PATH = rpgpaths.STATE_PATH
 SKILLS_PATH = os.path.join(rpgpaths.RPG_ROOT, "data", "skills.json")
+ROLES_PATH = os.path.join(rpgpaths.RPG_ROOT, "data", "roles.json")
+DRAFT_PATH = os.path.join(rpgpaths.SAVE_DIR, "creation_draft.json")
+RULESET = "neon_ash_lite"
+STATS = ["BODY", "REF", "TECH", "MIND", "PRES"]
+STAT_MIN, STAT_MAX, STAT_POINTS = -1, 3, 4
+SKILL_MAX = 4
+LUCK_MAX = 3
+DV_GUIDE = "DV: 10 easy, 13 normal, 15 hard, 18 very hard"
+GENDERS = {"männlich": "male", "maennlich": "male", "m": "male", "male": "male",
+           "weiblich": "female", "w": "female", "f": "female", "female": "female"}
 
 
 def load_state():
@@ -44,20 +54,12 @@ def save_state(state):
     rpgpaths.save_json(STATE_PATH, state)
 
 
-def _player(state):
-    """Neon Ash saves keep character values under "player"; flat saves at top level."""
-    return state["player"] if isinstance(state.get("player"), dict) else state
-
-
-def _is_red(state):
-    return bool(state) and str(state.get("ruleset", "")).startswith("neon_ash_red")
-
-
 def _int(v, default=0):
-    try:
-        return int(float(str(v).replace("+", "")))
-    except (TypeError, ValueError):
-        return default
+    """'13', '+200', 'DV13', '200Cr', '-50 Cr', 2.0 -> int (models don't always write bare numbers)."""
+    if isinstance(v, (int, float)):
+        return int(v)
+    m = re.search(r"[+-]?\s*\d+", str(v or "").replace(".", "").replace(",", ""))
+    return int(m.group(0).replace(" ", "")) if m else default
 
 
 def _need_state():
@@ -68,292 +70,447 @@ def _need_state():
     return state
 
 
+def _need_char():
+    """State + player for commands that change the character (Neon Ash Lite saves only)."""
+    state = _need_state()
+    if not state.get("character_created"):
+        print("No character yet. Run: python3 /root/rpg/hud.py --create")
+        sys.exit(1)
+    if state.get("ruleset") != RULESET:
+        print("This save uses the old rules. Tell the player: say 'new game' to start Neon Ash Lite "
+              "(the old game is archived, not deleted).")
+        sys.exit(1)
+    return state, state["player"]
+
+
+def loc(texts, lang=None):
+    """{"en": .., "de": ..} -> text in the game language (fallback English)."""
+    if not isinstance(texts, dict):
+        return texts
+    return texts.get(lang or i18n.current() or "en") or texts.get("en") or next(iter(texts.values()), "")
+
+
 # --------------------------------------------------------------------------
 # Dice
 # --------------------------------------------------------------------------
-def d10_check(base, dv=None, label=""):
-    """1d10 + base; a 10 adds another d10, a 1 subtracts another d10 (rules.md §2)."""
-    die = random.randint(1, 10)
-    extra, note = 0, ""
-    if die == 10:
-        extra = random.randint(1, 10)
-        note = f" CRIT! +{extra}"
-    elif die == 1:
-        extra = -random.randint(1, 10)
-        note = f" FUMBLE! {extra}"
-    total = base + die + extra
-    if dv is None:
-        verdict = ""
-    elif total > dv:
-        verdict = f" -> SUCCESS (DV {dv}, +{total - dv})"
-    elif total == dv:
-        verdict = f" -> FAILURE (DV {dv}, a tie goes to the defender)"
-    else:
-        verdict = f" -> FAILURE (DV {dv}, {total - dv})"
-    print(f"{label}1d10: [{die}]{note} + {base} = {total}{verdict}")
-    return total
-
-
-def roll_2d6(modifier=0, dv=None):
-    d1, d2 = random.randint(1, 6), random.randint(1, 6)
-    total = d1 + d2 + modifier
-    if d1 + d2 == 12:
-        result = "CRITICAL SUCCESS (natural 12)"
-    elif d1 + d2 == 2:
-        result = "CRITICAL FUMBLE (natural 2)"
-    elif dv is not None:
-        result = f"SUCCESS (DV {dv})" if total >= dv else f"FAILURE (DV {dv})"
-    elif total >= 10:
-        result = "FULL SUCCESS (10+)"
-    elif total >= 7:
-        result = "PARTIAL SUCCESS (7-9)"
-    else:
-        result = "FAILURE (6-)"
-    print(f"2d6: [{d1}, {d2}] + ({modifier}) = {total} -> {result}")
-    return total
-
-
-def roll_dice(modifier=0, dv=None):
-    state = load_state()
-    if _is_red(state):
-        return d10_check(modifier, dv)
-    return roll_2d6(modifier, dv)
-
-
 def parse_dice(spec):
-    """'3d6+2', '3W6', '2' -> (count, sides, bonus)."""
-    m = re.fullmatch(r"\s*(\d+)\s*[dDwW]\s*(\d+)\s*([+-]\s*\d+)?\s*", spec)
+    """'2d6+1', '2W6', '1d3', '4' -> (count, sides, bonus)."""
+    m = re.fullmatch(r"\s*(\d*)\s*[dDwW]\s*(\d+)\s*([+-]\s*\d+)?\s*", str(spec))
     if m:
-        return int(m.group(1)), int(m.group(2)), _int((m.group(3) or "0").replace(" ", ""))
+        return int(m.group(1) or 1), int(m.group(2)), _int((m.group(3) or "0").replace(" ", ""))
     return 0, 6, _int(spec)
 
 
+def roll(spec):
+    """-> (total, text) e.g. (8, '2d6 [3, 5] = 8')."""
+    n, sides, bonus = parse_dice(spec)
+    dice = [random.randint(1, sides) for _ in range(n)]
+    total = sum(dice) + bonus
+    if not n:
+        return total, str(total)
+    return total, f"{n}d{sides} {dice}" + (f" {bonus:+d}" if bonus else "") + f" = {total}"
+
+
 # --------------------------------------------------------------------------
-# Rules
+# Skills, attributes, gear
 # --------------------------------------------------------------------------
 def load_skills():
-    data = rpgpaths.load_json(SKILLS_PATH, {}) or {}
-    return {k: v for k, v in data.items() if not k.startswith("_")}
+    return {k: v for k, v in (rpgpaths.load_json(SKILLS_PATH, {}) or {}).items() if not k.startswith("_")}
 
 
-def resolve_skill(name, table=None):
-    """Any spelling ('Handgun', 'pistole', 'Pistole') -> (canonical id, info) or (None, {})."""
-    table = table if table is not None else load_skills()
-    n = str(name).strip().lower()
-    for k, info in table.items():
-        if n == k.lower() or n == str(info.get("de", "")).lower():
-            return k, info
-    return None, {}
+STAT_NAMES = {"body": "BODY", "körper": "BODY", "koerper": "BODY", "reflexes": "REF", "reflex": "REF",
+              "reflexe": "REF", "ref": "REF", "tech": "TECH", "technik": "TECH", "mind": "MIND",
+              "verstand": "MIND", "presence": "PRES", "präsenz": "PRES", "praesenz": "PRES", "pres": "PRES"}
 
 
-def skill_label(canonical, lang=None):
-    """Skill name in the game language (German saves keep German names)."""
-    info = load_skills().get(canonical, {})
-    return info.get(lang or i18n.current() or "en") or canonical
+def resolve(name, table=None):
+    """Skill or attribute name in any built-in language -> ('skill', id) | ('stat', id) | (None, None)."""
+    table = table or load_skills()
+    key = str(name).strip().lower()
+    for sid, info in table.items():
+        if key in (sid.lower(), str(info.get("de", "")).lower()):
+            return "skill", sid
+    if key.upper() in STATS:
+        return "stat", key.upper()
+    if key in STAT_NAMES:
+        return "stat", STAT_NAMES[key]
+    for code in i18n.available():  # translated packs: "Hackeo" etc.
+        for sid in table:
+            if key == i18n.t("skill_" + sid, code).lower():
+                return "skill", sid
+        for s in STATS:
+            if key == i18n.t("stat_" + s, code).lower():
+                return "stat", s
+    return None, None
 
 
-def stored_skill(skills, canonical, table=None):
-    """Key under which the player's save stores this skill (any language) or None."""
-    for k in skills:
-        if resolve_skill(k, table)[0] == canonical:
-            return k
-    return None
+def skill_label(sid, lang=None):
+    lang = lang or i18n.current() or "en"
+    label = i18n.t("skill_" + sid, lang)
+    return sid if label == "skill_" + sid else label
 
 
-def wound_labels():
-    return {i18n.t(k, lang) for k in ("cond_serious", "cond_mortal") for lang in ("en", "de", i18n.current())}
+def gear_bonus(p, sid):
+    """Tools you carry help automatically (cyberdeck +1 Hacking …) -> (bonus, [names])."""
+    total, names = 0, []
+    for it in p.get("inventory") or []:
+        b = _int((it.get("bonus") or {}).get(sid), 0) if isinstance(it, dict) else 0
+        if b:
+            total += b
+            names.append(it.get("name", "?"))
+    return total, names
 
 
-def wound_penalty(p):
-    hp, mx = _int(p.get("hp")), _int(p.get("max_hp"), 1)
-    if hp <= 0:
-        return -4, i18n.t("cond_mortal")
-    if hp <= mx / 2:
-        return -2, i18n.t("cond_serious")
-    return 0, ""
+def _hurt(p):
+    return 0 < _int(p.get("hp")) <= _int(p.get("max_hp")) // 3
 
 
-def skill_check(skill, dv=None, mod=0):
-    state = _need_state()
-    p = _player(state)
-    if not _is_red(state):
-        return roll_dice(_int(p.get("skills", {}).get(skill, 0)) + mod, dv)
-    table = load_skills()
-    canon, info = resolve_skill(skill, table)
-    stat = info.get("stat")
-    stats = p.get("stats", {})
-    key = None
-    if not stat:  # an attribute itself ("check REF") or an unknown skill
-        if skill.upper() in stats:
-            stat = skill.upper()
-        else:
-            print(f"Unknown skill '{skill}'. Known skills: {', '.join(table)}")
-            return None
+def check(name, dv=None, mod=0, quiet=False):
+    state, p = _need_char()
+    kind, sid = resolve(name)
+    if not kind:
+        print(f"Unknown skill or attribute '{name}'. Skills: {', '.join(load_skills())}. Attributes: {', '.join(STATS)}.")
+        return None
+    if _int(p.get("hp")) <= 0:
+        print(f"{p.get('name')} is DOWN (0 HP) and cannot act. Heal first.")
+        return None
+    stat = sid if kind == "stat" else load_skills()[sid]["stat"]
+    attr = _int((p.get("stats") or {}).get(stat))
+    lvl = _int((p.get("skills") or {}).get(sid)) if kind == "skill" else 0
+    gear, tools = gear_bonus(p, sid) if kind == "skill" else (0, [])
+    hurt = -1 if _hurt(p) else 0
+    d1, d2 = random.randint(1, 6), random.randint(1, 6)
+    total = d1 + d2 + attr + lvl + gear + hurt + mod
+    parts = [f"{stat} {attr:+d}"] + ([f"skill {lvl}"] if kind == "skill" else []) \
+        + ([f"gear +{gear} ({', '.join(tools)})"] if gear else []) + (["badly hurt -1"] if hurt else []) \
+        + ([f"mod {mod:+d}"] if mod else [])
+    head = f"CHECK {sid} ({', '.join(parts)}): 2d6 [{d1}, {d2}] → {total}"
+    crit = "crit" if d1 == d2 == 6 else "fumble" if d1 == d2 == 1 else None
+    if crit == "crit":
+        verdict, ok = "CRITICAL SUCCESS (double six): success with a bonus", True
+    elif crit == "fumble":
+        verdict, ok = "CRITICAL FAILURE (double one): fails with a complication", False
+    elif dv is None:
+        verdict, ok = DV_GUIDE, None
+    elif total >= dv:
+        verdict, ok = f"SUCCESS vs DV {dv} (+{total - dv})", True
     else:
-        key = stored_skill(p.get("skills", {}), canon, table) or skill_label(canon)
-    stat_val = _int(stats.get(stat))
-    skill_val = _int(p.get("skills", {}).get(key, 0)) if key else 0
-    wp, wlabel = wound_penalty(p)
-    parts = [f"{stat} {stat_val}"] + ([f"{key} {skill_val}"] if key else []) + \
-            ([f"Mod {mod:+d}"] if mod else []) + ([f"{wlabel} {wp}"] if wp else [])
-    if key and skill_val == 0:
-        parts.append("(untrained)")
-    return d10_check(stat_val + skill_val + mod + wp, dv, label=" + ".join(parts) + " | ")
+        verdict, ok = f"FAILURE vs DV {dv} ({total - dv}): fail forward – it goes wrong or succeeds at a cost", False
+    if not quiet:
+        luck = (p.get("luck") or {}).get("cur", 0)
+        print(f"{head} → {verdict}" + (f". Luck left: {luck} (engine.py luck = reroll)" if ok is False and luck else ""))
+    return ok, total, crit
 
 
-def damage(dice, location="body", armor_piercing=False):
-    state = _need_state()
-    p = _player(state)
-    n, sides, bonus = parse_dice(dice)
-    rolls = [random.randint(1, sides) for _ in range(n)]
-    raw = sum(rolls) + bonus
-    crit = sum(1 for r in rolls if r == 6) >= 2 if sides == 6 else False
-    if crit:
-        raw += 5
-    raw_armor = p.get("armor")
-    if isinstance(raw_armor, dict):
-        armor = raw_armor.get(location) or {}
-    elif location == "body" and _int(raw_armor) > 0:  # flat saves: "armor": 2 = body SP
-        armor = {"sp": _int(raw_armor)}
+# --------------------------------------------------------------------------
+# Combat and health
+# --------------------------------------------------------------------------
+def _find_item(p, name):
+    key = name.strip().lower()
+    items = [it for it in p.get("inventory") or [] if isinstance(it, dict)]
+    exact = [it for it in items if str(it.get("name", "")).lower() == key]
+    if exact:
+        return exact[0]
+    part = [it for it in items if key in str(it.get("name", "")).lower()]
+    return part[0] if len(part) == 1 else None
+
+
+def attack(weapon=None, dv=13):
+    state, p = _need_char()
+    eq = p.get("equipped") or {}
+    w = _find_item(p, weapon) if weapon else (_find_item(p, eq["weapon"]) if eq.get("weapon") else None)
+    if weapon and not w:
+        print(f"No weapon '{weapon}' in the inventory.")
+        return
+    skill = (w or {}).get("skill") or "Melee"
+    dmg = (w or {}).get("damage") or "1d3"
+    res = check(skill, dv)
+    if not res:
+        return
+    ok, _, crit = res
+    if ok:
+        total, txt = roll(dmg)
+        extra = ""
+        if crit == "crit":
+            bonus, btxt = roll("1d6")
+            extra = f" + critical {btxt} = {total + bonus}"
+        print(f"HIT with {(w or {}).get('name', 'bare hands')}: damage {txt}{extra}. Describe the effect on the target "
+              "(a normal enemy drops after about 2 hits, a tough one after 3-4).")
     else:
-        armor = {}
-    sp = _int(armor.get("sp")) if isinstance(armor, dict) else 0
-    if armor_piercing:
-        sp = sp // 2
-    through = max(0, raw - sp)
-    if location == "head":
-        through *= 2
-    msg = [f"Damage {dice}: {rolls}{f' {bonus:+d}' if bonus else ''}{' +5 (critical injury!)' if crit else ''} = {raw}",
-           f"Armor {location} SP {sp}" + (" (halved, armor-piercing)" if armor_piercing else "")]
-    if through > 0 and isinstance(armor, dict) and armor.get("sp"):
-        armor["sp"] = max(0, _int(armor["sp"]) - 1)
-        if not isinstance(raw_armor, dict):
-            p["armor"] = armor["sp"]
-        msg.append(f"Armor ablated -> SP {armor['sp']}")
-    before = _int(p.get("hp"))
-    p["hp"] = max(0, before - through)
-    msg.append(f"HP {before} -> {p['hp']} (-{through}{', headshot x2' if location == 'head' and through else ''})")
+        print(f"MISS with {(w or {}).get('name', 'bare hands')}.")
+
+
+def damage(spec, ap=False):
+    state, p = _need_char()
+    raw, txt = roll(spec)
+    armor = 0 if ap else _int(p.get("armor"))
+    taken = max(0, raw - armor)
+    p["hp"] = max(0, _int(p.get("hp")) - taken)
     conds = p.setdefault("conditions", [])
-    _, wlabel = wound_penalty(p)
-    for label in wound_labels():
-        if label in conds and label != wlabel:
-            conds.remove(label)
-    if wlabel and wlabel not in conds:
-        conds.append(wlabel)
-    if crit:
-        msg.append("CRITICAL INJURY: GM describes it and adds it to conditions (in the game language).")
+    down = i18n.t("cond_down")
+    msg = f"DAMAGE {txt}" + (f" − armor {armor} = {taken}" if armor else " (armor ignored)" if ap else "") \
+        + f" → HP {p['hp']}/{p.get('max_hp')}"
     if p["hp"] == 0:
-        msg.append("MORTALLY WOUNDED: from now on 'engine.py deathsave' every round.")
+        if down not in conds:
+            conds.append(down)
+        msg += (". DOWN: out of action. Not dead: someone can save, capture or rob them. Death only if the "
+                "situation is truly lethal and nobody helps.")
+    elif _hurt(p):
+        msg += ". Badly hurt: -1 on all checks."
     save_state(state)
-    print(" | ".join(msg))
+    print(msg)
 
 
-def death_save():
-    state = _need_state()
-    p = _player(state)
-    body = _int(p.get("stats", {}).get("BODY"), 5)
-    penalty = _int(p.get("death_saves"))
-    die = random.randint(1, 10)
-    total = die + penalty
-    p["death_saves"] = penalty + 1
-    save_state(state)
-    if total >= body:
-        print(f"Death save: [{die}] + {penalty} = {total} >= BODY {body} -> DEAD.")
-    else:
-        print(f"Death save: [{die}] + {penalty} = {total} < BODY {body} -> survives this round "
-              f"(next save +{penalty + 1}). Stabilise: First Aid/Medicine DV 13.")
-
-
-def heal(amount):
-    state = _need_state()
-    p = _player(state)
+def heal(spec):
+    state, p = _need_char()
+    amount, txt = roll(spec)
     before = _int(p.get("hp"))
-    p["hp"] = min(_int(p.get("max_hp"), before), before + amount)
+    p["hp"] = min(_int(p.get("max_hp")), before + max(0, amount))
     if p["hp"] > 0:
-        p["death_saves"] = 0
-    _, wlabel = wound_penalty(p)
-    conds = p.setdefault("conditions", [])
-    for label in wound_labels():
-        if label in conds and label != wlabel:
-            conds.remove(label)
+        down = i18n.t("cond_down")
+        p["conditions"] = [c for c in p.get("conditions") or [] if c != down]
     save_state(state)
-    print(f"HP {before} -> {p['hp']} / {p.get('max_hp')}")
+    print(f"HEAL {txt} → HP {before} → {p['hp']}/{p.get('max_hp')}")
 
 
-def spend_luck(points):
-    state = _need_state()
-    p = _player(state)
-    luck = p.get("luck")
-    if not isinstance(luck, dict):
-        print("This save has no luck pool.")
+def luck(arg=None):
+    state, p = _need_char()
+    lk = p.setdefault("luck", {"cur": LUCK_MAX, "max": LUCK_MAX})
+    if arg in ("rest", "voll", "refill"):
+        lk["cur"] = lk.get("max", LUCK_MAX)
+        save_state(state)
+        print(f"Luck refilled: {lk['cur']}/{lk['max']}")
         return
-    if points < 0:  # refill (rest)
-        luck["cur"] = luck.get("max", 0)
-    elif points > _int(luck.get("cur")):
-        print(f"Not enough luck: {luck.get('cur')} left.")
+    if _int(lk.get("cur")) <= 0:
+        print("No luck left. Luck refills after a long rest (engine.py luck rest).")
         return
-    else:
-        luck["cur"] = _int(luck.get("cur")) - points
+    lk["cur"] = _int(lk["cur"]) - 1
     save_state(state)
-    print(f"Luck: {luck['cur']}/{luck.get('max')}" + (f" (+{points} on the next roll)" if points > 0 else ""))
+    print(f"Luck spent ({lk['cur']}/{lk.get('max', LUCK_MAX)} left): reroll the last check with engine.py check.")
 
 
-def lose_humanity(spec):
-    state = _need_state()
-    p = _player(state)
-    n, sides, bonus = parse_dice(spec)
-    loss = sum(random.randint(1, sides) for _ in range(n)) + bonus
-    p["humanity"] = max(0, _int(p.get("humanity")) - loss)
-    emp = p["humanity"] // 10
+# --------------------------------------------------------------------------
+# Money, items, quests, contacts, progress
+# --------------------------------------------------------------------------
+def credits(delta):
+    state, p = _need_char()
+    d = _int(delta)
+    have = _int(p.get("credits"))
+    if have + d < 0:
+        print(f"NOT ENOUGH CREDITS: has {have} Cr, needs {-d} Cr. Nothing changed.")
+        return
+    p["credits"] = have + d
     save_state(state)
-    warn = " WARNING: below 20 – risk of cyberpsychosis!" if p["humanity"] < 20 else ""
-    print(f"Humanity -{loss} -> {p['humanity']} (effective EMP {emp}){warn}")
+    print(f"CREDITS {have} {d:+d} = {p['credits']} Cr")
 
 
-def gain_ip(amount):
-    state = _need_state()
-    p = _player(state)
-    key = "ip" if _is_red(state) or "ip" in p else "xp"
-    p[key] = _int(p.get(key)) + amount
-    save_state(state)
-    print(f"{key.upper()} +{amount} -> {p[key]}")
+def _opts(args):
+    """['Stim', '2', '--heal', '1d6'] -> (positional, {heal: 1d6})."""
+    pos, kw, i = [], {}, 0
+    while i < len(args):
+        if args[i].startswith("--") and i + 1 < len(args):
+            kw[args[i][2:]] = args[i + 1]
+            i += 2
+        else:
+            pos.append(args[i])
+            i += 1
+    return pos, kw
 
 
-SKILL_COSTS_2D6 = {0: 3, 1: 4, 2: 6}  # old Neon Ash rules: new skill 3 XP, +2 4 XP, +3 6 XP
-
-
-def upgrade_skill(skill_name):
-    state = _need_state()
-    p = _player(state)
-    skills = p.setdefault("skills", {})
-    # use the name as it is already stored, else the rulebook name in the game language
-    existing = next((k for k in skills if k.lower() == skill_name.lower()), None)
-    info = {}
-    if _is_red(state):
-        canon, info = resolve_skill(skill_name)
-        if canon and not existing:
-            existing = stored_skill(skills, canon) or skill_label(canon)
-    skill_name = existing or skill_name
-    current = _int(skills.get(skill_name, 0))
-    if _is_red(state):
-        if current >= 10:
-            print(f"{skill_name} is already at 10 (maximum).")
+def item(args):
+    state, p = _need_char()
+    if not args:
+        print("item add|use|remove \"<name>\" [qty] …")
+        return
+    op, rest = args[0], args[1:]
+    pos, kw = _opts(rest)
+    if not pos:
+        print("Item name missing.")
+        return
+    name, qty = pos[0], max(1, _int(pos[1], 1)) if len(pos) > 1 else 1
+    inv = p.setdefault("inventory", [])
+    it = _find_item(p, name)
+    if op == "add":
+        same = next((x for x in inv if isinstance(x, dict) and str(x.get("name", "")).lower() == name.lower()), None)
+        if same:  # exact name only: "Stim" must not stack onto "Stimpack"
+            same["qty"] = _int(same.get("qty"), 1) + qty
+            save_state(state)
+            print(f"ITEM +{qty} {same['name']} (now {same['qty']})")
             return
-        mult = 60 if info.get("role") else (40 if info.get("x2") else 20)
-        cost, pool = (current + 1) * mult, "ip"
-    else:
-        if current >= 3:
-            print(f"{skill_name} is already at +3 (maximum).")
-            return
-        cost, pool = SKILL_COSTS_2D6[current], "xp"
-    have = _int(p.get(pool))
-    if have < cost:
-        print(f"Not enough {pool.upper()}: {skill_name} {current} -> {current + 1} costs {cost}, have {have}.")
+        new = {"name": name, "type": kw.get("type", "consumable" if "heal" in kw else "gear")}
+        for k in ("damage", "heal", "effect"):
+            if k in kw:
+                new[k] = kw[k]
+        if "armor" in kw:
+            new["armor"] = _int(kw["armor"])
+            new["type"] = "armor"
+        if "damage" in kw:
+            new["type"] = "weapon"
+            new["skill"] = kw.get("skill", "Melee" if "melee" in kw.get("type", "") else "Shooting")
+        if "bonus" in kw and ":" in kw["bonus"]:
+            sk, b = kw["bonus"].split(":", 1)
+            kind, sid = resolve(sk)
+            if kind == "skill":
+                new["bonus"] = {sid: _int(b, 1)}
+        if "value" in kw:
+            new["value"] = _int(kw["value"])
+        if qty > 1 or new["type"] == "consumable":
+            new["qty"] = qty
+        inv.append(new)
+        save_state(state)
+        print(f"ITEM ADDED: {name}" + (f" x{qty}" if qty > 1 else "") + f" ({new['type']})")
         return
-    p[pool] = have - cost
-    skills[skill_name] = current + 1 if isinstance(skills.get(skill_name, 0), int) else f"+{current + 1}"
+    if not it:
+        print(f"'{name}' is not in the inventory. Nothing changed. Inventory: "
+              + (", ".join(str(x.get('name')) for x in inv if isinstance(x, dict)) or "empty"))
+        return
+    if op == "use":
+        if it.get("type") != "consumable":
+            print(f"'{it['name']}' is not used up ({it.get('type')}). Just narrate using it.")
+            return
+        it["qty"] = _int(it.get("qty"), 1) - 1
+        if it["qty"] <= 0:
+            inv.remove(it)
+        save_state(state)
+        left = it["qty"] if it["qty"] > 0 else 0
+        print(f"USED {it['name']} ({left} left)")
+        if it.get("heal"):
+            heal(it["heal"])
+        return
+    if op == "remove":
+        if it.get("qty") and _int(it["qty"]) > qty:
+            it["qty"] = _int(it["qty"]) - qty
+        else:
+            inv.remove(it)
+            eq = p.get("equipped") or {}
+            for slot in ("weapon", "armor"):
+                if eq.get(slot) == it["name"]:
+                    eq[slot] = None
+                    if slot == "armor":
+                        p["armor"] = 0
+        save_state(state)
+        print(f"ITEM REMOVED: {it['name']}" + (f" x{qty}" if qty > 1 else ""))
+        return
+    print(f"Unknown item operation '{op}'.")
+
+
+def equip(name):
+    state, p = _need_char()
+    it = _find_item(p, name)
+    if not it:
+        print(f"'{name}' is not in the inventory.")
+        return
+    eq = p.setdefault("equipped", {"weapon": None, "armor": None})
+    if it.get("type") == "weapon":
+        eq["weapon"] = it["name"]
+    elif it.get("type") == "armor":
+        eq["armor"] = it["name"]
+        p["armor"] = _int(it.get("armor"))
+    else:
+        print(f"'{it['name']}' can't be equipped (only weapons and armor).")
+        return
     save_state(state)
-    print(f"{skill_name} {current} -> {current + 1} (-{cost} {pool.upper()}). {pool.upper()} left: {p[pool]}")
+    print(f"EQUIPPED: {it['name']}" + (f" (armor {p['armor']})" if it.get("type") == "armor" else ""))
+
+
+def quest(args):
+    state = _need_state()
+    if len(args) < 2:
+        print('quest add "<title>" ["notes"] | done|fail "<title>" | note "<title>" "<notes>"')
+        return
+    op, title = args[0], args[1]
+    qs = state.setdefault("quests", [])
+    found = next((q for q in qs if isinstance(q, dict) and str(q.get("title", "")).lower() == title.lower()), None)
+    if not found and op != "add":  # unique part of the title is enough
+        part = [q for q in qs if isinstance(q, dict) and title.lower() in str(q.get("title", "")).lower()]
+        found = part[0] if len(part) == 1 else None
+    if op == "add":
+        if found:
+            print(f"Quest already exists: {found['title']}")
+            return
+        qs.append({"title": title, "notes": args[2] if len(args) > 2 else "", "status": "active"})
+        msg = f"QUEST ADDED: {title}"
+    elif not found:
+        print(f"No quest '{title}'. Active: " + ", ".join(q.get("title", "?") for q in qs if isinstance(q, dict)))
+        return
+    elif op in ("done", "fail"):
+        found["status"] = "done" if op == "done" else "failed"
+        msg = f"QUEST {found['status'].upper()}: {found['title']}" + (
+            ". Reward XP with engine.py xp 1 (2 for a big one)." if op == "done" else "")
+    elif op == "note":
+        found["notes"] = args[2] if len(args) > 2 else ""
+        msg = f"QUEST NOTE: {found['title']}"
+    else:
+        print(f"Unknown quest operation '{op}'.")
+        return
+    save_state(state)
+    print(msg)
+
+
+def contact(name, note):
+    """NPCs the player met, so the GM remembers who they are and what they want."""
+    state = _need_state()
+    state.setdefault("contacts", {})[name] = note
+    save_state(state)
+    print(f"CONTACT: {name} – {note}")
+
+
+def xp(amount):
+    state, p = _need_char()
+    p["xp"] = _int(p.get("xp")) + _int(amount)
+    save_state(state)
+    print(f"XP +{_int(amount)} → {p['xp']}")
+
+
+def upgrade(name):
+    state, p = _need_char()
+    kind, sid = resolve(name)
+    if kind != "skill":
+        print(f"Unknown skill '{name}'. Skills: {', '.join(load_skills())}.")
+        return
+    cur = _int((p.get("skills") or {}).get(sid))
+    if cur >= SKILL_MAX:
+        print(f"{sid} is already at the maximum ({SKILL_MAX}).")
+        return
+    cost = cur + 1
+    if _int(p.get("xp")) < cost:
+        print(f"Not enough XP: {sid} {cur} → {cur + 1} costs {cost} XP, has {_int(p.get('xp'))}.")
+        return
+    p.setdefault("skills", {})[sid] = cur + 1
+    p["xp"] = _int(p.get("xp")) - cost
+    save_state(state)
+    print(f"UPGRADE {sid} {cur} → {cur + 1} (-{cost} XP, {p['xp']} left)")
+
+
+def status():
+    """Everything the GM needs for the next scene in a few lines; hands over waiting events once."""
+    state = _need_state()
+    p = state.get("player") or {}
+    where = (state.get("location") or {}).get("name") if isinstance(state.get("location"), dict) else state.get("location")
+    inv = ", ".join(f"{i.get('name')}" + (f" x{i['qty']}" if i.get("qty", 1) != 1 else "")
+                    for i in p.get("inventory") or [] if isinstance(i, dict)) or "–"
+    quests = "; ".join(f"{q.get('title')} ({q.get('notes', '')})" for q in state.get("quests") or []
+                       if isinstance(q, dict) and q.get("status") == "active") or "–"
+    contacts = "; ".join(f"{k}: {v}" for k, v in (state.get("contacts") or {}).items()) or "–"
+    print(f"{p.get('name')} ({p.get('role')}) at {where}, {state.get('world_time') or 'tick ' + str(state.get('world_tick', 0))}. "
+          f"HP {p.get('hp')}/{p.get('max_hp')}, armor {p.get('armor', 0)}, {p.get('credits', 0)} Cr, "
+          f"luck {(p.get('luck') or {}).get('cur', 0)}, XP {p.get('xp', 0)}"
+          + (f", conditions: {', '.join(p['conditions'])}" if p.get("conditions") else "") + ".")
+    print(f"Gear: {inv}. Active quests: {quests}. Contacts: {contacts}.")
+    events = state.get("pending_events") or []
+    if events:
+        print("WAITING EVENTS (weave them into this scene; they are now cleared): " + " | ".join(map(str, events)))
+        state["pending_events"] = []
+        save_state(state)
+    if state.get("paused"):
+        print("Game is PAUSED (toggle_pause button or engine.py unpause).")
+
+
+def log(text):
+    state = load_state() or {}
+    when = state.get("world_time") or f"tick {state.get('world_tick', 0)}"
+    with open(rpgpaths.LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(f"- [{when}] {text.strip()}\n")
 
 
 def set_pause(mode):
@@ -364,7 +521,7 @@ def set_pause(mode):
 
 
 # --------------------------------------------------------------------------
-# Map (fog of war)
+# Map (fog of war) and travel
 # --------------------------------------------------------------------------
 def find_node(state, ref):
     nodes = (state.get("map") or {}).get("nodes") or []
@@ -374,16 +531,6 @@ def find_node(state, ref):
             return n
     hits = [n for n in nodes if ref_l in str(n.get("name", "")).lower()]
     return hits[0] if len(hits) == 1 else None
-
-
-def neighbours(state, node_id):
-    out = []
-    for a, b in (state.get("map") or {}).get("edges") or []:
-        if a == node_id:
-            out.append(b)
-        elif b == node_id:
-            out.append(a)
-    return out
 
 
 def discover(ref):
@@ -401,33 +548,27 @@ def discover(ref):
     print(f"Discovered: {node['name']}")
 
 
-TRAVEL_EVENTS = [  # (max total, i18n key: title, key_hint: hint) ; total = 1d10 + LUCK/2
-    (3, "ev_ambush"), (5, "ev_checkpoint"), (7, "ev_turf"), (8, "ev_drone"),
-    (9, "ev_accident"), (11, "ev_contact"), (99, "ev_find"),
-]
+TRAVEL_EVENTS = [(3, "ev_ambush"), (5, "ev_checkpoint"), (6, "ev_turf"), (7, "ev_drone"),
+                 (8, "ev_accident"), (10, "ev_contact"), (12, "ev_find")]  # 2d6 -> event kind
 
 
-def travel_event(p, danger, vehicle):
-    """Roll whether something happens on one leg -> (event | None, roll text)."""
-    luck = _int((p.get("stats") or {}).get("LUCK"), 0)
-    bonus = luck // 2
-    die = random.randint(1, 10)
-    limit = danger + 3 + (1 if vehicle else 0)
-    txt = f"travel roll 1d10 [{die}] + luck {bonus} = {die + bonus} (event at ≤ {limit})"
-    if die + bonus > limit:
+def travel_event(danger, vehicle):
+    """One leg of a trip: 2d6, an event happens at <= 2 + danger (vehicle -1) -> (event | None, text)."""
+    d = random.randint(1, 6) + random.randint(1, 6)
+    limit = 2 + danger - (1 if vehicle else 0)
+    txt = f"travel roll 2d6 = {d} (event at ≤ {limit})"
+    if d > limit:
         return None, txt
-    kind = random.randint(1, 10) + bonus
+    kind = random.randint(1, 6) + random.randint(1, 6)
     key = next(k for mx, k in TRAVEL_EVENTS if kind <= mx)
-    title, hint = i18n.t(key), i18n.t(key + "_hint")
-    return {"title": title, "hint": hint, "roll": kind, "key": key}, txt + f" → EVENT (kind {kind}: {key[3:]})"
+    return {"title": i18n.t(key), "hint": i18n.t(key + "_hint"), "key": key}, txt + f" → EVENT ({key[3:]})"
 
 
 def travel(target, on_foot=False):
-    """Only ever called for the player's OWN travel decision (rules.md: never move the
-    player automatically). Walks the route leg by leg; an event stops the trip."""
+    """Only for the player's OWN travel decision. Walks the route leg by leg; an event stops the trip."""
     state = _need_state()
-    p = _player(state)
-    vehicle = bool(p.get("vehicles") or state.get("vehicles")) and not on_foot
+    p = state.get("player") or {}
+    vehicle = bool(p.get("vehicles")) and not on_foot
     cost = 1 if vehicle else 2
     if not (state.get("map") or {}).get("nodes"):
         return travel_simple(state, target, cost)
@@ -444,16 +585,14 @@ def travel(target, on_foot=False):
         print(f"No known road to {node['name']}. Discover the places in between first.")
         return
     lines, ticks = [], 0
-    start = path[0]
     if between:  # half a road already behind us
         ticks += max(1, cost // 2)
-        lines.append(f"rest of the road to {find_node(state, start)['name']}: {max(1, cost // 2)} tick(s)")
-    legs = list(zip(path, path[1:]))
+        lines.append(f"rest of the road to {find_node(state, path[0])['name']}: {max(1, cost // 2)} tick(s)")
     stop = None
-    for i, (a, b) in enumerate(legs):
+    for i, (a, b) in enumerate(zip(path, path[1:])):
         na, nb = find_node(state, a), find_node(state, b)
-        ev, roll = travel_event(p, max(_int(na.get("danger"), 1), _int(nb.get("danger"), 1)), vehicle)
-        lines.append(f"{na['name']} → {nb['name']}: {roll}")
+        ev, txt = travel_event(max(_int(na.get("danger"), 1), _int(nb.get("danger"), 1)), vehicle)
+        lines.append(f"{na['name']} → {nb['name']}: {txt}")
         if ev:
             stop = (i, a, b, ev)
             break
@@ -474,49 +613,31 @@ def travel(target, on_foot=False):
         state.setdefault("pending_events", []).append(
             i18n.t("trip_interrupted", target=node["name"], title=ev["title"], where=where, hint=ev["hint"]))
         result = (f"INTERRUPTED: {ev['title']} – {where}. Destination {node['name']} NOT reached. "
-                  f"Travel on only if the player wants to.")
+                  f"Play the event now; travel on only if the player wants to.")
     else:
         state["location"] = {"name": node["name"], "node": node["id"], "danger_level": _int(node.get("danger"), 1), "notes": ""}
         result = f"Arrived: {node['name']}"
     state["world_tick"] = state.get("world_tick", 0) + ticks
     save_state(state)
-    print("\n".join(lines + [f"{result} (+{ticks} ticks, now tick {state['world_tick']}, "
-                              f"{'vehicle' if vehicle else 'on foot'})"]))
+    print("\n".join(lines + [f"{result} (+{ticks} ticks, {'vehicle' if vehicle else 'on foot'})"]))
 
 
 def travel_simple(state, target, cost):
-    """Old saves without a map: free-text sectors."""
+    """Worlds without a map: free-text places."""
     known = state.get("discovered_sectors") or []
     if known and target not in known:
-        print(f"Unknown sector: {target}")
+        print(f"Unknown place: {target}. Known: {', '.join(known)}")
         return
-    if isinstance(state.get("location"), dict):
-        state["location"] = {"name": target, "danger_level": state["location"].get("danger_level", 1), "notes": ""}
-    else:
-        state["location"] = target
+    old = state.get("location") if isinstance(state.get("location"), dict) else {}
+    state["location"] = {"name": target, "danger_level": old.get("danger_level", 1), "notes": ""}
     state["world_tick"] = state.get("world_tick", 0) + cost
     save_state(state)
-    print(f"Travelled to {target} (+{cost} ticks, now tick {state['world_tick']})")
+    print(f"Arrived: {target} (+{cost} ticks)")
 
 
 # --------------------------------------------------------------------------
 # Character creation (form from `hud.py --create`)
 # --------------------------------------------------------------------------
-STAT_KEYS = ["INT", "REF", "DEX", "TECH", "COOL", "WILL", "LUCK", "MOVE", "BODY", "EMP"]
-STAT_POINTS = 60
-GENDERS = {"männlich": "male", "maennlich": "male", "m": "male", "male": "male",
-           "weiblich": "female", "w": "female", "f": "female", "female": "female"}
-DRAFT_PATH = os.path.join(rpgpaths.SAVE_DIR, "creation_draft.json")
-ROLES_PATH = os.path.join(rpgpaths.RPG_ROOT, "data", "roles.json")
-
-
-def loc(texts, lang=None):
-    """{"en": .., "de": ..} -> text in the game language (fallback English)."""
-    if not isinstance(texts, dict):
-        return texts
-    return texts.get(lang or i18n.current() or "en") or texts.get("en") or next(iter(texts.values()), "")
-
-
 def gender_from(value):
     v = str(value or "").strip().lower()
     if v in GENDERS:
@@ -540,7 +661,7 @@ def parse_form(raw):
         with open(raw, encoding="utf-8") as f:
             raw = f.read()
     raw = raw.split("Responded with:", 1)[-1]
-    marks = list(re.finditer(r"(?:^|,\s*)(cc_[A-Za-z_]+|action):\s*", raw))
+    marks = list(re.finditer(r"(?:^|,\s*)(cc_[A-Za-z_]+|action|gm):\s*", raw))
     out = {}
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(raw)
@@ -548,18 +669,16 @@ def parse_form(raw):
     return out
 
 
-def balance_stats(stats, total=STAT_POINTS, lo=2, hi=8):
+def balance_stats(stats, total=STAT_POINTS, lo=STAT_MIN, hi=STAT_MAX):
     """Sliders can't limit each other in Kai, so the sum is fixed here: the points above the
-    minimum are scaled to fit, keeping the player's priorities (all maxed -> all 6)."""
+    minimum are scaled to fit, keeping the player's priorities (all maxed -> evenly spread)."""
     keys = list(stats)
     pool = total - lo * len(keys)
     want = {k: max(0, min(hi, stats[k]) - lo) for k in keys}
     cap = hi - lo
     if sum(want.values()) == 0:
         want = {k: 1 for k in keys}
-    share, fixed = {}, {}
-    free = dict(want)
-    left = pool
+    share, fixed, free, left = {}, {}, dict(want), pool
     while free:  # water-filling: scale, pin stats that hit the cap, repeat with the rest
         scale = left / sum(free.values()) if sum(free.values()) else 0
         over = [k for k in free if free[k] * scale >= cap]
@@ -593,9 +712,9 @@ def validate_form(f):
     if role not in load_roles():
         errors.append(i18n.t("err_role"))
     stats = {}
-    for k in STAT_KEYS:
+    for k in STATS:
         v = _int(f.get("cc_" + k), 0)
-        if not 2 <= v <= 8:
+        if not STAT_MIN <= v <= STAT_MAX:
             errors.append(i18n.t("err_stat", stat=k, v=v))
         stats[k] = v
     return errors, name, role, stats
@@ -614,46 +733,37 @@ def create_character(raw):
     pack = load_roles()[role]
     chosen = dict(stats)
     stats = balance_stats(stats)
-    changed = [f"{k} {chosen[k]}→{stats[k]}" for k in STAT_KEYS if chosen[k] != stats[k]]
-    max_hp = 10 + 5 * math.ceil((stats["BODY"] + stats["WILL"]) / 2)
-    cyber = [{"name": loc(c["name"], lang), "humanity_cost": c["cost"], "effect": loc(c["effect"], lang)}
-             for c in pack.get("cyberware", [])]
-    max_hum = stats["EMP"] * 10
-    credits = 500
-    inventory, vehicles, deck = [], [], None
+    changed = [f"{k} {chosen[k]:+d}→{stats[k]:+d}" for k in STATS if chosen[k] != stats[k]]
+    inventory, vehicles, weapon, armor_item = [], [], None, None
     for g in pack.get("gear", []):
-        item_name, effect = loc(g["name"], lang), loc(g["effect"], lang)
+        it = {"name": loc(g["name"], lang), "type": g["kind"], "effect": loc(g["effect"], lang), "value": g["value"]}
+        for k in ("damage", "skill", "armor", "heal", "bonus", "qty"):
+            if k in g:
+                it[k] = g[k]
         if g["kind"] == "vehicle":
-            vehicles.append(item_name)
-        elif g["kind"] == "deck":
-            deck = {"name": item_name, "bonus": effect}
-        elif g["kind"] == "credits":
-            credits += g["value"]
-        else:
-            item = {"name": item_name, "type": g["kind"], "effect": effect, "value": g["value"]}
-            if g["kind"] == "weapon":
-                item["slot"] = "hands"
-            inventory.append(item)
+            vehicles.append(it["name"])
+            continue
+        inventory.append(it)
+        if g["kind"] == "weapon" and not weapon:
+            weapon = it["name"]
+        if g["kind"] == "armor" and not armor_item:
+            armor_item = it
     look = form.get("cc_look", "").strip()
-    jacket = {"en": "Kevlar jacket", "de": "Kevlar-Jacke"}
+    max_hp = 10 + 2 * stats["BODY"]
     p = {
-        "name": name, "handle": form.get("cc_handle", "").strip() or name, "role": role, "role_rank": 4,
+        "name": name, "handle": form.get("cc_handle", "").strip() or name, "role": role,
         "gender": gender_from(form["cc_gender"]), "look": look, "stats": stats,
-        "hp": max_hp, "max_hp": max_hp, "luck": {"cur": stats["LUCK"], "max": stats["LUCK"]},
-        "humanity": max_hum - sum(c["humanity_cost"] for c in cyber), "max_humanity": max_hum,
-        "ip": 0, "credits": credits,
-        "armor": {"head": None, "body": {"name": loc(jacket, lang), "sp": 7, "max_sp": 7}},
-        "skills": {skill_label(k, lang): v for k, v in pack["skills"].items()},
-        "cyberware": cyber, "inventory": inventory,
-        "equipped": {"head": None, "body": {"name": loc(jacket, lang), "bonus": "SP 7"}, "hands": None, "deck": deck},
-        "conditions": [], "death_saves": 0,
+        "skills": dict(pack["skills"]), "hp": max_hp, "max_hp": max_hp,
+        "armor": _int((armor_item or {}).get("armor")), "luck": {"cur": LUCK_MAX, "max": LUCK_MAX},
+        "credits": pack.get("credits", 300), "xp": 0, "inventory": inventory,
+        "equipped": {"weapon": weapon, "armor": (armor_item or {}).get("name")},
+        "cyberware": [{"name": loc(c["name"], lang), "effect": loc(c["effect"], lang)} for c in pack.get("cyberware", [])],
+        "conditions": [],
     }
     if vehicles:
         p["vehicles"] = vehicles
-    if role == "Netrunner":
-        p["programs"] = loc({"en": ["Sword (3d6 vs ICE)", "Armor (-4 damage)", "Eraser (+2 stealth)"],
-                             "de": ["Sword (3W6 gegen ICE)", "Armor (-4 Schaden)", "Eraser (+2 Tarnung)"]}, lang)
     state["player"] = p
+    state["ruleset"] = RULESET
     state["character_created"] = True
     state["paused"] = False
     state.setdefault("language", lang)
@@ -667,15 +777,14 @@ def create_character(raw):
         rpgpaths.save_json(vpath, vis)
     if os.path.exists(DRAFT_PATH):
         os.remove(DRAFT_PATH)
-    print(f"CREATED: {name} \"{p['handle']}\" – {role}, {p['gender']}. "
-          f"HP {max_hp}, humanity {p['humanity']}, luck {stats['LUCK']}, {credits} Cr, "
-          f"{len(p['skills'])} skills, gear: {', '.join(x['name'] for x in inventory) or '–'}"
-          f"{', vehicle: ' + ', '.join(vehicles) if vehicles else ''}. "
-          f"Game running (paused=false). GM: now narrate the first scene at the starting place "
-          f"in {i18n.name(lang)}: a calm opening (handbook 'First scene'), no fight, chase or danger yet.")
+    print(f"CREATED: {name} \"{p['handle']}\" – {role}, {p['gender']}. HP {max_hp}, armor {p['armor']}, "
+          f"{p['credits']} Cr, gear: {', '.join(x['name'] for x in inventory) or '–'}"
+          f"{', vehicle: ' + ', '.join(vehicles) if vehicles else ''}. Game running. "
+          f"GM: now the first scene in {i18n.name(lang)}: a calm welcome at the starting place, "
+          "one quiet hook, no danger yet.")
     if changed:
-        print(f"Stats were scaled to {STAT_POINTS} points automatically (sum was {sum(chosen.values())}): "
-              f"{', '.join(changed)}. Tell the player briefly, don't ask again.")
+        print(f"Attributes were adjusted to {STAT_POINTS} points automatically: {', '.join(changed)}. "
+              "Tell the player briefly, don't ask again.")
 
 
 def set_language(raw):
@@ -707,8 +816,7 @@ def new_game(template=None):
     """Archive everything that belongs to the current game and start a fresh one.
     Kept: settings (API keys), offline voices, language packs, the voice catalog."""
     old = load_state() or {}
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    dest = os.path.join(rpgpaths.SAVE_DIR, "archive", stamp)
+    dest = os.path.join(rpgpaths.SAVE_DIR, "archive", time.strftime("%Y%m%d-%H%M%S"))
     moved = []
     for name in GAME_FILES:
         src = os.path.join(rpgpaths.SAVE_DIR, name)
@@ -724,60 +832,81 @@ def new_game(template=None):
     i18n._cache.clear()
     who = (old.get("player") or {}).get("name") if isinstance(old.get("player"), dict) else None
     print((f"OLD GAME ARCHIVED{' (' + who + ')' if who else ''}: {dest}\n" if moved else "")
-          + "NEW GAME ready, language not chosen yet. Forget everything about earlier games (characters, places, "
-          f"events). Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create (language picker, then the character form).")
+          + "NEW GAME ready, language not chosen yet. Forget everything about earlier games. "
+          f"Next: python3 {rpgpaths.RPG_ROOT}/hud.py --create (language picker, then the character form).")
+
+
+def init(args):
+    lang = args[args.index("--lang") + 1] if "--lang" in args and args.index("--lang") + 1 < len(args) else None
+    names = [x for x in args if not x.startswith("--") and x != lang]
+    rpgpaths.ensure_save_dir(names[0] if names else "neon_ash", i18n.normalize(lang) or "en")
+    st = load_state() or {}
+    if lang and not st.get("language"):
+        st["language"] = i18n.normalize(lang)
+        save_state(st)
+    who = (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None
+    if st.get("character_created"):
+        print(f"Save ready. Running game, character {who or '?'} exists: CONTINUE the story "
+              f"(python3 {rpgpaths.RPG_ROOT}/turn.py). No character creation.")
+    else:
+        print(f"Save ready. No character yet: python3 {rpgpaths.RPG_ROOT}/hud.py --create")
 
 
 # --------------------------------------------------------------------------
 def main(args):
-    cmd = args[0] if args else ""
+    cmd = args[0].lower() if args else ""
     a = args[1:]
     if cmd == "init":
-        lang = a[a.index("--lang") + 1] if "--lang" in a and a.index("--lang") + 1 < len(a) else None
-        names = [x for x in a if not x.startswith("--") and x != lang]
-        rpgpaths.ensure_save_dir(names[0] if names else "neon_ash", i18n.normalize(lang) or "en")
-        st = load_state() or {}
-        if lang and not st.get("language"):
-            st["language"] = i18n.normalize(lang)
-            save_state(st)
-        who = (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None
-        if st.get("character_created"):
-            print(f"Save ready: {rpgpaths.SAVE_DIR}. Running game, character {who or '?'} exists: "
-                  "CONTINUE the story (read state.json, normal turn with hud.py). No character creation.")
-        else:
-            print(f"Save ready: {rpgpaths.SAVE_DIR}" + ("" if st.get("language") else
-                  f". Language not chosen yet: python3 {rpgpaths.RPG_ROOT}/hud.py --create shows the language picker."))
+        init(a)
     elif cmd in ("newgame", "new_game", "new"):
         new_game(a[0] if a else None)
     elif cmd == "language" and a:
         set_language(" ".join(a))
-    elif cmd == "check" and a:
-        skill_check(a[0], _int(a[1]) if len(a) > 1 else None, _int(a[2]) if len(a) > 2 else 0)
-    elif cmd == "roll":
-        roll_dice(_int(a[0]) if a else 0, _int(a[1]) if len(a) > 1 else None)
-    elif cmd == "damage" and a:
-        loc = next((x for x in a[1:] if x in ("head", "body", "kopf", "körper")), "body")
-        damage(a[0], "head" if loc in ("head", "kopf") else "body", "--ap" in a)
-    elif cmd == "deathsave":
-        death_save()
-    elif cmd == "heal" and a:
-        heal(_int(a[0]))
-    elif cmd == "luck" and a:
-        spend_luck(-1 if a[0] in ("rest", "voll") else _int(a[0]))
-    elif cmd == "humanity" and a:
-        lose_humanity(a[0])
-    elif cmd in ("ip", "xp") and a:
-        gain_ip(_int(a[0]))
-    elif cmd == "upgrade" and a:
-        upgrade_skill(a[0])
-    elif cmd in ("pause", "unpause", "toggle"):
-        set_pause(cmd)
     elif cmd == "create" and a:
         create_character(" ".join(a))
+    elif cmd == "check" and a:
+        nums = [x for x in a[1:] if re.fullmatch(r"(?i)(dv|sw)?[+-]?\d+", x)]
+        name = " ".join([a[0]] + [x for x in a[1:] if x not in nums])
+        if not resolve(name)[0]:
+            name = a[0]
+        check(name, _int(nums[0], None) if nums else None, _int(nums[1]) if len(nums) > 1 else 0)
+    elif cmd == "attack":
+        nums = [x for x in a if re.fullmatch(r"(?i)(dv|sw)?\d+", x)]
+        words = [x for x in a if x not in nums]
+        attack(" ".join(words) or None, _int(nums[0]) if nums else 13)
+    elif cmd == "damage" and a:
+        damage(a[0], "--ap" in a)
+    elif cmd == "heal" and a:
+        heal(a[0])
+    elif cmd == "luck":
+        luck(a[0] if a else None)
+    elif cmd == "credits" and a:
+        credits(a[0])
+    elif cmd == "item":
+        item(a)
+    elif cmd == "equip" and a:
+        equip(" ".join(a))
+    elif cmd == "quest":
+        quest(a)
+    elif cmd == "contact" and len(a) >= 2:
+        contact(a[0], " ".join(a[1:]))
+    elif cmd == "xp" and a:
+        xp(a[0])
+    elif cmd == "upgrade" and a:
+        upgrade(" ".join(a))
+    elif cmd == "status":
+        status()
+    elif cmd == "log" and a:
+        log(" ".join(a))
+        print("logged")
+    elif cmd == "roll" and a:
+        print(roll(a[0])[1])
+    elif cmd in ("pause", "unpause", "toggle"):
+        set_pause(cmd)
     elif cmd == "discover" and a:
-        discover(a[0])
+        discover(" ".join(a))
     elif cmd == "travel" and a:
-        travel(a[0], on_foot="--foot" in a)
+        travel(" ".join(x for x in a if x != "--foot"), on_foot="--foot" in a)
     else:
         print(__doc__)
 

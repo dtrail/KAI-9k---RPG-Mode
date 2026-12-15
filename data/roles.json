@@ -1,665 +1,392 @@
 {
- "_info": "Starting packages for engine.py create. Skills use the ids from data/skills.json; texts per language (missing language -> en). gear kind: weapon/consumable/gear/deck/vehicle/credits.",
- "Netrunner": {
-  "desc": {
-   "en": "Hacks through the Net and security systems.",
-   "de": "Hackt sich durchs Netz und durch Sicherheitssysteme."
+  "_doc": "6 roles. skills: canonical ids from skills.json. gear kinds: weapon (damage, skill), armor (armor), consumable (heal, qty), tool (bonus), vehicle, gear. cyberware: flavour + bonus.",
+  "Netrunner": {
+    "desc": {
+      "en": "Hacker who rides the net",
+      "de": "Hacker, der das Netz reitet"
+    },
+    "credits": 500,
+    "skills": {
+      "Hacking": 2,
+      "Tech": 1,
+      "Perception": 1,
+      "Stealth": 1
+    },
+    "gear": [
+      {
+        "kind": "tool",
+        "name": {
+          "en": "Cyberdeck",
+          "de": "Cyberdeck"
+        },
+        "effect": {
+          "en": "+1 Hacking",
+          "de": "+1 Hacken"
+        },
+        "value": 500,
+        "bonus": {
+          "Hacking": 1
+        }
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Light pistol",
+          "de": "Leichte Pistole"
+        },
+        "effect": {
+          "en": "1d6",
+          "de": "1W6"
+        },
+        "value": 50,
+        "damage": "1d6",
+        "skill": "Shooting"
+      },
+      {
+        "kind": "consumable",
+        "name": {
+          "en": "Stimpack",
+          "de": "Stimpack"
+        },
+        "effect": {
+          "en": "heals 1d6 HP",
+          "de": "heilt 1W6 TP"
+        },
+        "value": 50,
+        "heal": "1d6",
+        "qty": 1
+      }
+    ],
+    "cyberware": [
+      {
+        "name": {
+          "en": "Neural link",
+          "de": "Neural-Link"
+        },
+        "effect": {
+          "en": "plugs into a cyberdeck",
+          "de": "Anschluss fürs Cyberdeck"
+        }
+      }
+    ]
   },
-  "skills": {
-   "Interface": 4,
-   "Electronics/Security": 4,
-   "Basic Tech": 4,
-   "Research": 4,
-   "Perception": 4,
-   "Stealth": 4,
-   "Education": 3,
-   "Concentration": 3,
-   "Handgun": 3,
-   "Evasion": 3,
-   "Streetwise": 2,
-   "Cryptography": 2
+  "Solo": {
+    "desc": {
+      "en": "Hired gun and bodyguard",
+      "de": "Söldner und Leibwächter"
+    },
+    "credits": 300,
+    "skills": {
+      "Shooting": 2,
+      "Melee": 2,
+      "Athletics": 1,
+      "Perception": 1
+    },
+    "gear": [
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Heavy pistol",
+          "de": "Schwere Pistole"
+        },
+        "effect": {
+          "en": "2d6",
+          "de": "2W6"
+        },
+        "value": 100,
+        "damage": "2d6",
+        "skill": "Shooting"
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Combat knife",
+          "de": "Kampfmesser"
+        },
+        "effect": {
+          "en": "1d6",
+          "de": "1W6"
+        },
+        "value": 30,
+        "damage": "1d6",
+        "skill": "Melee"
+      },
+      {
+        "kind": "armor",
+        "name": {
+          "en": "Armored jacket",
+          "de": "Panzerjacke"
+        },
+        "effect": {
+          "en": "armor 2",
+          "de": "Rüstung 2"
+        },
+        "value": 150,
+        "armor": 2
+      }
+    ],
+    "cyberware": [
+      {
+        "name": {
+          "en": "Reflex booster",
+          "de": "Reflex-Booster"
+        },
+        "effect": {
+          "en": "always acts first in a fight",
+          "de": "handelt im Kampf immer zuerst"
+        }
+      }
+    ]
   },
-  "gear": [
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Medium pistol",
-     "de": "Mittlere Pistole"
+  "Techie": {
+    "desc": {
+      "en": "Fixes, builds and breaks machines",
+      "de": "Repariert, baut und knackt Maschinen"
     },
-    "effect": {
-     "en": "2d6, magazine 12",
-     "de": "2W6, Magazin 12"
-    }
-   },
-   {
-    "kind": "deck",
-    "value": 500,
-    "name": {
-     "en": "Cyberdeck (basic)",
-     "de": "Cyberdeck (einfach)"
+    "credits": 400,
+    "skills": {
+      "Tech": 2,
+      "Hacking": 1,
+      "Shooting": 1,
+      "Perception": 1
     },
-    "effect": {
-     "en": "7 program slots",
-     "de": "7 Programm-Slots"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Neural link",
-     "de": "Neural-Link"
-    },
-    "effect": {
-     "en": "required for a cyberdeck",
-     "de": "Voraussetzung für das Cyberdeck"
-    }
-   }
-  ]
- },
- "Solo": {
-  "desc": {
-   "en": "Professional fighter and bodyguard.",
-   "de": "Profi-Kämpfer und Leibwächter."
+    "gear": [
+      {
+        "kind": "tool",
+        "name": {
+          "en": "Toolkit",
+          "de": "Werkzeugkoffer"
+        },
+        "effect": {
+          "en": "+1 Tech",
+          "de": "+1 Technik"
+        },
+        "value": 100,
+        "bonus": {
+          "Tech": 1
+        }
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Shotgun",
+          "de": "Schrotflinte"
+        },
+        "effect": {
+          "en": "2d6",
+          "de": "2W6"
+        },
+        "value": 100,
+        "damage": "2d6",
+        "skill": "Shooting"
+      },
+      {
+        "kind": "armor",
+        "name": {
+          "en": "Work vest",
+          "de": "Arbeitsweste"
+        },
+        "effect": {
+          "en": "armor 1",
+          "de": "Rüstung 1"
+        },
+        "value": 50,
+        "armor": 1
+      }
+    ],
+    "cyberware": [
+      {
+        "name": {
+          "en": "Tool hand",
+          "de": "Werkzeughand"
+        },
+        "effect": {
+          "en": "built-in tools",
+          "de": "eingebautes Werkzeug"
+        }
+      }
+    ]
   },
-  "skills": {
-   "Handgun": 5,
-   "Shoulder Arms": 5,
-   "Evasion": 5,
-   "Brawling": 4,
-   "Perception": 4,
-   "Tactics": 4,
-   "Athletics": 4,
-   "Endurance": 3,
-   "Stealth": 3,
-   "Intimidation": 3,
-   "First Aid": 2,
-   "Streetwise": 2
+  "Medtech": {
+    "desc": {
+      "en": "Street doctor",
+      "de": "Straßenarzt"
+    },
+    "credits": 400,
+    "skills": {
+      "Medicine": 2,
+      "Perception": 1,
+      "Persuasion": 1,
+      "Tech": 1
+    },
+    "gear": [
+      {
+        "kind": "tool",
+        "name": {
+          "en": "Medkit",
+          "de": "Medkit"
+        },
+        "effect": {
+          "en": "+1 Medicine",
+          "de": "+1 Medizin"
+        },
+        "value": 100,
+        "bonus": {
+          "Medicine": 1
+        }
+      },
+      {
+        "kind": "consumable",
+        "name": {
+          "en": "Stimpack",
+          "de": "Stimpack"
+        },
+        "effect": {
+          "en": "heals 1d6 HP",
+          "de": "heilt 1W6 TP"
+        },
+        "value": 50,
+        "heal": "1d6",
+        "qty": 3
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Light pistol",
+          "de": "Leichte Pistole"
+        },
+        "effect": {
+          "en": "1d6",
+          "de": "1W6"
+        },
+        "value": 50,
+        "damage": "1d6",
+        "skill": "Shooting"
+      }
+    ],
+    "cyberware": [
+      {
+        "name": {
+          "en": "Bio-monitor",
+          "de": "Bio-Monitor"
+        },
+        "effect": {
+          "en": "sees vital signs",
+          "de": "sieht Vitalwerte"
+        }
+      }
+    ]
   },
-  "gear": [
-   {
-    "kind": "weapon",
-    "value": 100,
-    "name": {
-     "en": "Heavy pistol",
-     "de": "Schwere Pistole"
+  "Fixer": {
+    "desc": {
+      "en": "Dealer of jobs, goods and favours",
+      "de": "Händler von Jobs, Waren und Gefallen"
     },
-    "effect": {
-     "en": "3d6, magazine 8",
-     "de": "3W6, Magazin 8"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 500,
-    "name": {
-     "en": "Assault rifle",
-     "de": "Sturmgewehr"
+    "credits": 900,
+    "skills": {
+      "Persuasion": 2,
+      "Streetwise": 2,
+      "Perception": 1
     },
-    "effect": {
-     "en": "5d6, magazine 25",
-     "de": "5W6, Magazin 25"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 4,
-    "name": {
-     "en": "Reflex booster (light)",
-     "de": "Reflex-Booster (leicht)"
-    },
-    "effect": {
-     "en": "+1 initiative",
-     "de": "+1 Initiative"
-    }
-   }
-  ]
- },
- "Techie": {
-  "desc": {
-   "en": "Repairs, builds and tinkers with anything.",
-   "de": "Repariert, baut und bastelt alles."
+    "gear": [
+      {
+        "kind": "gear",
+        "name": {
+          "en": "Burner phone with contacts",
+          "de": "Wegwerf-Handy mit Kontakten"
+        },
+        "effect": {
+          "en": "+1 Streetwise when calling",
+          "de": "+1 Straßenwissen beim Telefonieren"
+        },
+        "value": 50,
+        "bonus": {
+          "Streetwise": 1
+        }
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Light pistol",
+          "de": "Leichte Pistole"
+        },
+        "effect": {
+          "en": "1d6",
+          "de": "1W6"
+        },
+        "value": 50,
+        "damage": "1d6",
+        "skill": "Shooting"
+      },
+      {
+        "kind": "armor",
+        "name": {
+          "en": "Armored coat",
+          "de": "Gepanzerter Mantel"
+        },
+        "effect": {
+          "en": "armor 1",
+          "de": "Rüstung 1"
+        },
+        "value": 100,
+        "armor": 1
+      }
+    ],
+    "cyberware": []
   },
-  "skills": {
-   "Basic Tech": 5,
-   "Electronics/Security": 5,
-   "Weaponstech": 4,
-   "Vehicle Tech": 4,
-   "Cybertech": 4,
-   "Perception": 4,
-   "Pick Lock": 3,
-   "Demolitions": 3,
-   "Education": 3,
-   "Handgun": 3,
-   "Trading": 2,
-   "Evasion": 2
-  },
-  "gear": [
-   {
-    "kind": "gear",
-    "value": 100,
-    "name": {
-     "en": "Tool kit",
-     "de": "Werkzeugkoffer"
+  "Nomad": {
+    "desc": {
+      "en": "Driver from the badlands clans",
+      "de": "Fahrer aus den Clans der Ödlande"
     },
-    "effect": {
-     "en": "+1 on tech checks",
-     "de": "+1 auf Technik-Proben"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Medium pistol",
-     "de": "Mittlere Pistole"
+    "credits": 300,
+    "skills": {
+      "Shooting": 2,
+      "Athletics": 1,
+      "Tech": 1,
+      "Streetwise": 1
     },
-    "effect": {
-     "en": "2d6, magazine 12",
-     "de": "2W6, Magazin 12"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Tool hand",
-     "de": "Werkzeughand"
-    },
-    "effect": {
-     "en": "built-in tools",
-     "de": "eingebautes Werkzeug"
-    }
-   }
-  ]
- },
- "Medtech": {
-  "desc": {
-   "en": "Street doctor – keeps the crew alive.",
-   "de": "Straßenarzt – hält das Team am Leben."
-  },
-  "skills": {
-   "Medicine": 4,
-   "First Aid": 5,
-   "Science": 4,
-   "Cybertech": 4,
-   "Human Perception": 4,
-   "Perception": 4,
-   "Education": 4,
-   "Conversation": 3,
-   "Handgun": 3,
-   "Evasion": 3,
-   "Concentration": 3,
-   "Basic Tech": 2
-  },
-  "gear": [
-   {
-    "kind": "gear",
-    "value": 100,
-    "name": {
-     "en": "Medkit",
-     "de": "Medkit"
-    },
-    "effect": {
-     "en": "First Aid +2",
-     "de": "Erste Hilfe +2"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Light pistol",
-     "de": "Leichte Pistole"
-    },
-    "effect": {
-     "en": "1d6, magazine 8",
-     "de": "1W6, Magazin 8"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Biomonitor",
-     "de": "Bio-Monitor"
-    },
-    "effect": {
-     "en": "shows vital signs",
-     "de": "zeigt Vitalwerte an"
-    }
-   }
-  ]
- },
- "Fixer": {
-  "desc": {
-   "en": "Broker with contacts in every direction.",
-   "de": "Vermittler mit Kontakten in jede Richtung."
-  },
-  "skills": {
-   "Trading": 5,
-   "Persuasion": 5,
-   "Streetwise": 5,
-   "Human Perception": 4,
-   "Bribery": 4,
-   "Conversation": 4,
-   "Accounting": 3,
-   "Perception": 3,
-   "Handgun": 3,
-   "Evasion": 3,
-   "Etiquette": 3,
-   "Intimidation": 2
-  },
-  "gear": [
-   {
-    "kind": "gear",
-    "value": 100,
-    "name": {
-     "en": "Heavy commlink",
-     "de": "Schweres Kommlink"
-    },
-    "effect": {
-     "en": "encrypted, +1 Streetwise",
-     "de": "verschlüsselt, +1 Straßenwissen"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Medium pistol",
-     "de": "Mittlere Pistole"
-    },
-    "effect": {
-     "en": "2d6, magazine 12",
-     "de": "2W6, Magazin 12"
-    }
-   },
-   {
-    "kind": "credits",
-    "value": 300,
-    "name": {
-     "en": "Credsticks",
-     "de": "Credsticks"
-    },
-    "effect": {
-     "en": "300 Cr extra",
-     "de": "300 Cr extra"
-    }
-   }
-  ],
-  "cyberware": []
- },
- "Nomad": {
-  "desc": {
-   "en": "Driver and smuggler from the Badlands.",
-   "de": "Fahrer und Schmuggler aus den Badlands."
-  },
-  "skills": {
-   "Drive": 5,
-   "Vehicle Tech": 4,
-   "Shoulder Arms": 4,
-   "Local Expert": 4,
-   "Endurance": 4,
-   "Perception": 4,
-   "Athletics": 3,
-   "Evasion": 3,
-   "Brawling": 3,
-   "Basic Tech": 3,
-   "Trading": 2,
-   "Streetwise": 2
-  },
-  "gear": [
-   {
-    "kind": "weapon",
-    "value": 250,
-    "name": {
-     "en": "Shotgun",
-     "de": "Schrotflinte"
-    },
-    "effect": {
-     "en": "5d6, magazine 4",
-     "de": "5W6, Magazin 4"
-    }
-   },
-   {
-    "kind": "vehicle",
-    "value": 1000,
-    "name": {
-     "en": "Motorcycle",
-     "de": "Motorrad"
-    },
-    "effect": {
-     "en": "travel costs 1 tick",
-     "de": "Reisen kostet 1 Tick"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   }
-  ],
-  "cyberware": []
- },
- "Rockerboy": {
-  "desc": {
-   "en": "Musician and rebel – moves the masses.",
-   "de": "Musiker und Rebell – bewegt die Massen."
-  },
-  "skills": {
-   "Performance": 5,
-   "Persuasion": 4,
-   "Human Perception": 4,
-   "Conversation": 4,
-   "Intimidation": 4,
-   "Streetwise": 4,
-   "Brawling": 3,
-   "Evasion": 3,
-   "Handgun": 3,
-   "Perception": 3,
-   "Athletics": 3,
-   "Etiquette": 2
-  },
-  "gear": [
-   {
-    "kind": "gear",
-    "value": 250,
-    "name": {
-     "en": "Smart guitar",
-     "de": "Gitarre (Smart)"
-    },
-    "effect": {
-     "en": "Performance +1",
-     "de": "Auftreten +1"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Medium pistol",
-     "de": "Mittlere Pistole"
-    },
-    "effect": {
-     "en": "2d6, magazine 12",
-     "de": "2W6, Magazin 12"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Audio implant",
-     "de": "Audio-Implantat"
-    },
-    "effect": {
-     "en": "perfect hearing",
-     "de": "perfektes Gehör"
-    }
-   }
-  ]
- },
- "Media": {
-  "desc": {
-   "en": "Reporter hunting for the truth.",
-   "de": "Reporter auf der Jagd nach der Wahrheit."
-  },
-  "skills": {
-   "Research": 5,
-   "Conversation": 5,
-   "Perception": 5,
-   "Human Perception": 4,
-   "Persuasion": 4,
-   "Deduction": 4,
-   "Education": 3,
-   "Stealth": 3,
-   "Forgery": 2,
-   "Handgun": 3,
-   "Evasion": 3,
-   "Streetwise": 2
-  },
-  "gear": [
-   {
-    "kind": "gear",
-    "value": 500,
-    "name": {
-     "en": "Camera drone",
-     "de": "Kamera-Drohne"
-    },
-    "effect": {
-     "en": "aerial footage",
-     "de": "Aufnahmen aus der Luft"
-    }
-   },
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Light pistol",
-     "de": "Leichte Pistole"
-    },
-    "effect": {
-     "en": "1d6, magazine 8",
-     "de": "1W6, Magazin 8"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Cybereye (recorder)",
-     "de": "Cyberauge (Aufnahme)"
-    },
-    "effect": {
-     "en": "records everything",
-     "de": "zeichnet alles auf"
-    }
-   }
-  ]
- },
- "Lawman": {
-  "desc": {
-   "en": "Cop or corporate security.",
-   "de": "Polizist oder Konzern-Sicherheit."
-  },
-  "skills": {
-   "Handgun": 5,
-   "Shoulder Arms": 4,
-   "Interrogation": 4,
-   "Perception": 4,
-   "Deduction": 4,
-   "Drive": 4,
-   "Tactics": 3,
-   "Brawling": 3,
-   "Evasion": 3,
-   "Bureaucracy": 3,
-   "Intimidation": 3,
-   "First Aid": 2
-  },
-  "gear": [
-   {
-    "kind": "weapon",
-    "value": 100,
-    "name": {
-     "en": "Heavy pistol",
-     "de": "Schwere Pistole"
-    },
-    "effect": {
-     "en": "3d6, magazine 8",
-     "de": "3W6, Magazin 8"
-    }
-   },
-   {
-    "kind": "gear",
-    "value": 0,
-    "name": {
-     "en": "Badge",
-     "de": "Dienstmarke"
-    },
-    "effect": {
-     "en": "authority (sometimes)",
-     "de": "Autorität (manchmal)"
-    }
-   },
-   {
-    "kind": "consumable",
-    "value": 50,
-    "name": {
-     "en": "Stimpack",
-     "de": "Stimpack"
-    },
-    "effect": {
-     "en": "Heals 2d6 HP",
-     "de": "Heilt 2W6 HP"
-    }
-   }
-  ],
-  "cyberware": []
- },
- "Exec": {
-  "desc": {
-   "en": "Corporate manager with money and enemies.",
-   "de": "Konzern-Manager mit Geld und Feinden."
-  },
-  "skills": {
-   "Etiquette": 5,
-   "Persuasion": 5,
-   "Bureaucracy": 4,
-   "Accounting": 4,
-   "Human Perception": 4,
-   "Conversation": 4,
-   "Education": 4,
-   "Bribery": 3,
-   "Handgun": 3,
-   "Evasion": 3,
-   "Perception": 3,
-   "Language": 2
-  },
-  "gear": [
-   {
-    "kind": "weapon",
-    "value": 50,
-    "name": {
-     "en": "Light pistol",
-     "de": "Leichte Pistole"
-    },
-    "effect": {
-     "en": "1d6, magazine 8",
-     "de": "1W6, Magazin 8"
-    }
-   },
-   {
-    "kind": "gear",
-    "value": 500,
-    "name": {
-     "en": "Designer suit",
-     "de": "Designeranzug"
-    },
-    "effect": {
-     "en": "Etiquette +1",
-     "de": "Etikette +1"
-    }
-   },
-   {
-    "kind": "credits",
-    "value": 1000,
-    "name": {
-     "en": "Corporate credstick",
-     "de": "Firmen-Credstick"
-    },
-    "effect": {
-     "en": "1000 Cr extra",
-     "de": "1000 Cr extra"
-    }
-   }
-  ],
-  "cyberware": [
-   {
-    "cost": 2,
-    "name": {
-     "en": "Biomonitor",
-     "de": "Biomonitor"
-    },
-    "effect": {
-     "en": "shows vital signs",
-     "de": "zeigt Vitalwerte an"
-    }
-   }
-  ]
- }
+    "gear": [
+      {
+        "kind": "vehicle",
+        "name": {
+          "en": "Motorcycle",
+          "de": "Motorrad"
+        },
+        "effect": {
+          "en": "travel 1 tick per road",
+          "de": "Reise 1 Tick pro Strecke"
+        },
+        "value": 1000
+      },
+      {
+        "kind": "weapon",
+        "name": {
+          "en": "Shotgun",
+          "de": "Schrotflinte"
+        },
+        "effect": {
+          "en": "2d6",
+          "de": "2W6"
+        },
+        "value": 100,
+        "damage": "2d6",
+        "skill": "Shooting"
+      },
+      {
+        "kind": "armor",
+        "name": {
+          "en": "Leather jacket",
+          "de": "Lederjacke"
+        },
+        "effect": {
+          "en": "armor 1",
+          "de": "Rüstung 1"
+        },
+        "value": 50,
+        "armor": 1
+      }
+    ],
+    "cyberware": []
+  }
 }

@@ -213,7 +213,7 @@ async function loadStatus() {
         let p = data.player || data;   // Neon Ash saves nest the character under "player"
         let loc = (data.location && data.location.name) || data.location;
         let rows = '';
-        if (p.name) rows += statRow(T.w_runner, p.name + (p.archetype ? ' (' + p.archetype + ')' : ''));
+        if (p.name) rows += statRow(T.w_runner, p.name + ((p.role || p.archetype) ? ' (' + (p.role || p.archetype) + ')' : ''));
         if (p.hp !== undefined) rows += statRow('HP', p.hp + ' / ' + (p.max_hp ?? p.hp));
         if (p.credits !== undefined) rows += statRow('Credits', p.credits + ' Cr');
         let ess = p.essence ?? p.essenz;

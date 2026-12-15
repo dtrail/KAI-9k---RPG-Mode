@@ -148,12 +148,13 @@ class HudTests(unittest.TestCase):
         rpgpaths.save_json(rpgpaths.STATE_PATH, NEON)
         run = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, "engine.py"), *a],
                                         capture_output=True, text=True, env=dict(os.environ)).stdout
-        self.assertIn("Not enough XP", run("upgrade", "Icebreaking"))  # +2 costs 4
-        run("upgrade", "Feilschen")                                       # new skill costs 3
+        nested = dict(NEON, character_created=True)
+        rpgpaths.save_json(rpgpaths.STATE_PATH, nested)
+        self.assertIn("old rules", run("upgrade", "Hacking"))  # old saves: start a new game
         run("toggle")
         run("travel", "Sektor 4")
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        self.assertEqual((st["player"]["xp"], st["player"]["skills"]["Feilschen"]), (0, 1))
+        self.assertEqual(st["player"]["xp"], 3)
         self.assertEqual((st["paused"], st["location"]["name"], st["world_tick"]), (False, "Sektor 4", 24))
 
     def test_narration_written_for_webui(self):
@@ -340,19 +341,39 @@ if __name__ == "__main__":
 
 
 def red_state(lang="de"):
-    """Fresh copy of the Neon Ash RED template (1d10 rules + map) in a game language."""
+    """Fresh copy of the Neon Ash template (map, no character yet) in a game language."""
     with open(os.path.join(ROOT, "templates", "neon_ash", f"state.{lang}.json"), encoding="utf-8") as f:
         st = json.load(f)
     st["language"] = lang
     return st
 
 
-class RedRulesTests(unittest.TestCase):
+def lite_state(lang="de"):
+    """Template + a created Neon Ash Lite netrunner (BODY 1, REF 1, TECH 2, MIND 0, PRES 0)."""
+    st = red_state(lang)
+    st["character_created"] = True
+    st["paused"] = False
+    st["ruleset"] = "neon_ash_lite"
+    st["player"].update({
+        "name": "Vex", "handle": "Glitch", "role": "Netrunner", "gender": "female",
+        "stats": {"BODY": 1, "REF": 1, "TECH": 2, "MIND": 0, "PRES": 0},
+        "skills": {"Hacking": 2, "Tech": 1, "Perception": 1, "Stealth": 1, "Shooting": 1},
+        "hp": 12, "max_hp": 12, "armor": 1, "credits": 500, "xp": 0,
+        "inventory": [
+            {"name": "Cyberdeck", "type": "tool", "bonus": {"Hacking": 1}, "value": 500},
+            {"name": "Light pistol", "type": "weapon", "damage": "1d6", "skill": "Shooting", "value": 50},
+            {"name": "Stimpack", "type": "consumable", "heal": "1d6", "qty": 2, "value": 60},
+            {"name": "Vest", "type": "armor", "armor": 1, "value": 100}],
+        "equipped": {"weapon": "Light pistol", "armor": "Vest"},
+        "cyberware": [{"name": "Neural link", "effect": "deck port"}]})
+    return st
+
+
+class LiteRulesTests(unittest.TestCase):
     def setUp(self):
         import engine
-        import i18n
         self.engine = engine
-        rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
+        rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
 
     def run_engine(self, *args):
         out = io.StringIO()
@@ -363,49 +384,105 @@ class RedRulesTests(unittest.TestCase):
     def p(self):
         return rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]
 
-    def test_check_uses_stat_plus_skill_and_crit(self):
-        # INT 6 + Interface 4 ; die 10 -> crit adds second die 3
-        with mock.patch("random.randint", side_effect=[10, 3]):
-            out = self.run_engine("check", "interface", "15")
-        self.assertIn("INT 6 + Interface 4", out)
-        self.assertIn("= 23", out)
-        self.assertIn("SUCCESS", out)
-        with mock.patch("random.randint", side_effect=[1, 4]):
-            out = self.run_engine("check", "Pistole", "13")
-        self.assertIn("FUMBLE", out)
-        self.assertIn("= 6", out)  # REF 6 + Pistole 3 + 1 - 4
+    def test_check_is_2d6_plus_attribute_skill_and_gear(self):
+        with mock.patch("random.randint", side_effect=[4, 3]):  # 7 + TECH 2 + Hacking 2 + deck 1 = 12
+            out = self.run_engine("check", "Hacken", "13")  # German name works
+        self.assertIn("→ 12", out)
+        self.assertIn("gear +1 (Cyberdeck)", out)
+        self.assertIn("FAILURE vs DV 13", out)
+        self.assertIn("Luck left: 3", out)
+        with mock.patch("random.randint", side_effect=[6, 6]):
+            self.assertIn("CRITICAL SUCCESS", self.run_engine("check", "MIND", "18"))
+        with mock.patch("random.randint", side_effect=[1, 1]):
+            self.assertIn("CRITICAL FAILURE", self.run_engine("check", "Shooting", "10"))
+        with mock.patch("random.randint", side_effect=[5, 5]):  # 10 + REF 1 + 1 = 12 >= 12
+            self.assertIn("SUCCESS vs DV 12", self.run_engine("check", "schießen", "12"))
+        self.assertIn("Unknown skill", self.run_engine("check", "Icebreaking"))
 
-    def test_tie_goes_to_defender_and_wound_penalty(self):
-        with mock.patch("random.randint", return_value=5):
-            self.assertIn("FAILURE", self.run_engine("check", "Pistole", "14"))  # 6+3+5 = 14
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        st["player"]["hp"] = 10
-        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        with mock.patch("random.randint", return_value=5):
-            out = self.run_engine("check", "Pistole")
-        self.assertIn("Schwer verwundet -2", out)
-        self.assertIn("= 12", out)
-
-    def test_damage_armor_ablation_and_crit(self):
-        with mock.patch("random.randint", side_effect=[6, 6, 2]):  # 14 +5 crit = 19, SP 7 -> 12
-            out = self.run_engine("damage", "3d6")
-        self.assertIn("critical injury", out)
-        p = self.p()
-        self.assertEqual(p["hp"], 28)
-        self.assertEqual(p["armor"]["body"]["sp"], 6)
-        with mock.patch("random.randint", side_effect=[6, 6, 6, 6, 6]):
-            self.run_engine("damage", "5d6", "head")  # no helmet: (30+5)*2
+    def test_badly_hurt_and_down(self):
+        with mock.patch("random.randint", side_effect=[6, 3]):  # 9 - armor 1 = 8 -> HP 4 of 12
+            self.assertIn("Badly hurt", self.run_engine("damage", "2d6"))
+        self.assertEqual(self.p()["hp"], 4)
+        with mock.patch("random.randint", side_effect=[3, 3]):
+            self.assertIn("badly hurt -1", self.run_engine("check", "Hacking"))
+        with mock.patch("random.randint", side_effect=[6, 6]):
+            self.assertIn("DOWN", self.run_engine("damage", "2d6", "--ap"))
         self.assertEqual(self.p()["hp"], 0)
-        self.assertIn("Sterbend", self.p()["conditions"])
+        self.assertEqual(self.p()["conditions"], ["außer Gefecht (0 TP)"])
+        self.assertIn("DOWN", self.run_engine("check", "Hacking"))
+        with mock.patch("random.randint", return_value=4):
+            self.run_engine("item", "use", "Stimpack")
+        self.assertEqual((self.p()["hp"], self.p()["conditions"]), (4, []))
+        self.assertEqual(self.p()["inventory"][2]["qty"], 1)
 
-    def test_upgrade_costs_ip(self):
+    def test_attack_uses_equipped_weapon(self):
+        with mock.patch("random.randint", side_effect=[5, 5, 4]):  # 10+1+1 = 12 vs 12 -> hit, 1d6 = 4
+            out = self.run_engine("attack", "12")
+        self.assertIn("HIT with Light pistol: damage 1d6 [4] = 4", out)
+        with mock.patch("random.randint", side_effect=[6, 6, 2, 5]):
+            self.assertIn("critical", self.run_engine("attack"))
+        self.assertIn("No weapon", self.run_engine("attack", "Railgun"))
+
+    def test_money_and_items_cannot_go_wrong(self):
+        self.assertIn("NOT ENOUGH CREDITS", self.run_engine("credits", "-600"))
+        self.assertIn("= 450", self.run_engine("credits", "-50"))
+        self.run_engine("item", "use", "Stimpack")
+        self.run_engine("item", "use", "Stimpack")
+        self.assertIn("not in the inventory", self.run_engine("item", "use", "Stimpack"))
+        self.assertIn("not used up", self.run_engine("item", "use", "Cyberdeck"))
+        self.run_engine("item", "add", "Katana", "--damage", "2d6", "--skill", "Melee")
+        self.assertIn("EQUIPPED", self.run_engine("equip", "Katana"))
+        self.run_engine("item", "add", "Kevlar", "--armor", "3")
+        self.run_engine("equip", "Kevlar")
+        p = self.p()
+        self.assertEqual((p["equipped"], p["armor"]), ({"weapon": "Katana", "armor": "Kevlar"}, 3))
+        self.assertEqual(p["inventory"][-2]["skill"], "Melee")
+        self.run_engine("item", "remove", "Kevlar")
+        self.assertEqual((self.p()["armor"], self.p()["equipped"]["armor"]), (0, None))
+        self.run_engine("item", "add", "Ramen", "2", "--heal", "1")
+        self.run_engine("item", "add", "Ramen")
+        self.assertEqual(self.p()["inventory"][-1]["qty"], 3)
+
+    def test_quests_contacts_xp_upgrade_status(self):
+        self.run_engine("quest", "add", "Find Mira", "Dataflow bar")
+        self.assertIn("xp 1", self.run_engine("quest", "done", "find mira"))
+        self.run_engine("contact", "Mira", "bartender, owes you")
+        self.assertIn("costs 3 XP", self.run_engine("upgrade", "Hacking"))
+        self.run_engine("xp", "3")
+        self.assertIn("2 → 3", self.run_engine("upgrade", "hacken"))
+        self.assertEqual((self.p()["skills"]["Hacking"], self.p()["xp"]), (3, 0))
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        st["player"]["ip"] = 100
+        st["pending_events"] = ["A drone circles."]
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        self.assertIn("-80 IP", self.run_engine("upgrade", "Pistole"))       # 3 -> 4: 4 x 20
-        self.assertIn("Not enough IP", self.run_engine("upgrade", "Medizin"))  # x2 skill: 40
-        self.assertEqual(self.p()["skills"]["Pistole"], 4)
-        self.assertEqual(self.p()["ip"], 20)
+        out = self.run_engine("status")
+        self.assertIn("Mira: bartender, owes you", out)
+        self.assertIn("WAITING EVENTS", out)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["pending_events"], [])
+        self.assertNotIn("WAITING", self.run_engine("status"))
+
+    def test_sloppy_model_input(self):
+        with mock.patch("random.randint", side_effect=[1, 2]):  # "DV13" must stay DV 13, not 0
+            self.assertIn("FAILURE vs DV 13", self.run_engine("check", "Hacking", "DV13"))
+        self.assertIn("= 700", self.run_engine("credits", "+200Cr"))
+        self.run_engine("item", "add", "Stim")  # a new item, not one more Stimpack
+        self.assertEqual(self.p()["inventory"][2]["qty"], 2)
+        self.run_engine("quest", "add", "Find the data courier")
+        self.assertIn("QUEST DONE", self.run_engine("quest", "done", "courier"))
+
+    def test_turn_clears_shown_events(self):
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        st["pending_events"] = ["Drone overhead."]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "turn.py")], input="[Narrator]: Rain.\n",
+                           capture_output=True, text=True, env=dict(os.environ))
+        self.assertIn("Drone overhead.", r.stdout)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["pending_events"], [])
+
+    def test_luck(self):
+        self.assertIn("2/3", self.run_engine("luck"))
+        self.run_engine("luck"), self.run_engine("luck")
+        self.assertIn("No luck left", self.run_engine("luck"))
+        self.assertIn("3/3", self.run_engine("luck", "rest"))
 
     def test_fog_of_war_travel_over_known_places(self):
         self.assertIn("Discover it first", self.run_engine("travel", "markt"))
@@ -419,8 +496,8 @@ class RedRulesTests(unittest.TestCase):
 
     def test_travel_event_stops_at_place_between(self):
         self.run_engine("discover", "Schwarzmarkt")
-        # leg 1: 9+2 > 4 no event; leg 2: 1+2 <= 6 event, kind 3+2=5 -> Kontrolle
-        with mock.patch("random.randint", side_effect=[9, 1, 3]):
+        # leg 1 (danger 2): 6+6 > 4 no event; leg 2 (danger 3): 1+1 <= 5 event, kind 3+2=5 -> Kontrolle
+        with mock.patch("random.randint", side_effect=[6, 6, 1, 1, 3, 2]):
             out = self.run_engine("travel", "markt")
         self.assertIn("INTERRUPTED: Kontrolle", out)
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
@@ -428,7 +505,7 @@ class RedRulesTests(unittest.TestCase):
         self.assertTrue(any("Kontrolle" in e for e in st["pending_events"]))
 
     def test_travel_event_on_first_leg_leaves_player_on_the_road(self):
-        with mock.patch("random.randint", side_effect=[1, 10]):  # event, kind 12 -> Glücksfund
+        with mock.patch("random.randint", side_effect=[1, 1, 6, 6]):  # event, kind 12 -> Glücksfund
             out = self.run_engine("travel", "datenfluss")
         self.assertIn("Glücksfund", out)
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
@@ -438,12 +515,11 @@ class RedRulesTests(unittest.TestCase):
             self.assertIn("Arrived", self.run_engine("travel", "datenfluss"))
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["world_tick"], 2)
 
-    def test_luck_lowers_event_chance(self):
-        p = {"stats": {"LUCK": 8}}
-        with mock.patch("random.randint", return_value=1):
-            self.assertIsNone(self.engine.travel_event(p, 1, False)[0])  # 1+4 > 4
-        with mock.patch("random.randint", return_value=1):
-            self.assertIsNotNone(self.engine.travel_event({"stats": {"LUCK": 2}}, 1, False)[0])
+    def test_vehicle_lowers_event_chance(self):
+        with mock.patch("random.randint", side_effect=[1, 2]):
+            self.assertIsNone(self.engine.travel_event(1, True)[0])  # 3 > 2 + 1 - 1
+        with mock.patch("random.randint", side_effect=[1, 2, 3, 4]):
+            self.assertIsNotNone(self.engine.travel_event(1, False)[0])
 
     def test_init_from_template_never_overwrites(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, {"mine": True})
@@ -484,13 +560,20 @@ class MapTests(unittest.TestCase):
         self.assertEqual(tab[1]["type"], "image")
         self.assertIn("/map.svg?v=", tab[1]["url"])
 
-    def test_red_hud_badges_and_skill_totals(self):
+    def test_lite_hud_badges_skill_totals_and_commands(self):
+        st = lite_state()
+        st["player"]["xp"] = 2
         with mock.patch.object(hud, "webui_running", return_value=False):
-            h = hud.build_hud(self.st)
+            h = hud.build_hud(st)
         badges = [b["value"] for b in h["children"][0]["children"][0]["children"]]
-        self.assertEqual(badges, ["HP 40/40", "SP 0/7", "Glück 5/5", "Menschl. 58", "500 Cr", "IP 0", "PAUSIERT"])
+        self.assertEqual(badges, ["HP 12/12", "Glück 3/3", "500 Cr", "XP 2", "Rüst 1"])
         dumped = json.dumps(h, ensure_ascii=False)
-        self.assertIn('["Interface", "4", "INT → 10"]', dumped)
+        self.assertIn('["Hacken", "2", "Technik +5"]', dumped)  # TECH 2 + 2 + Cyberdeck 1
+        self.assertIn('["Körper", "+1"]', dumped)
+        self.assertIn("Schießen → 2 (2 EP)", dumped)
+        self.assertNotIn("Hacken → 3", dumped)  # costs 3
+        self.assertIn('python3 /root/rpg/engine.py item use \\"Stimpack\\"', dumped)
+        self.assertIn('engine.py upgrade \\"Shooting\\"', dumped)
         errors = []
         walk(h, errors)
         self.assertEqual(errors, [])
@@ -562,27 +645,28 @@ class SaveGuardTests(unittest.TestCase):
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
 
     def test_values_repaired_and_backed_up(self):
-        st = red_state()
+        st = lite_state()
         st["player"].update(hp=99, credits="1.200 Cr")
-        st["player"]["stats"]["REF"] = "7 (verbessert)"
+        st["player"]["stats"]["REF"] = "2 (verbessert)"
         st["paused"] = "false"
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         fixed, msgs = self.sc.check()
-        self.assertEqual((fixed["player"]["hp"], fixed["player"]["credits"]), (40, 1200))
-        self.assertEqual(fixed["player"]["stats"]["REF"], 7)
+        self.assertEqual((fixed["player"]["hp"], fixed["player"]["credits"]), (12, 1200))
+        self.assertEqual(fixed["player"]["stats"]["REF"], 2)
         self.assertIs(fixed["paused"], False)
         self.assertTrue(msgs)
-        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["hp"], 40)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["hp"], 12)
         self.assertEqual(len(self.sc._backups()), 1)
         self.sc.check()  # unchanged -> no extra backup
         self.assertEqual(len(self.sc._backups()), 1)
 
     def test_broken_file_restored_from_backup(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
         self.sc.check()
         with open(rpgpaths.STATE_PATH, "w") as f:
             f.write('{"player": {"hp": 3')
         st, msgs = self.sc.check()
-        self.assertEqual(st["player"]["hp"], 40)
+        self.assertEqual(st["player"]["hp"], 12)
         self.assertIn("wiederhergestellt", msgs[0])  # German save
 
     def test_hud_never_breaks(self):
@@ -613,7 +697,9 @@ class VisualNovelTests(unittest.TestCase):
                 os.remove(f)
 
     def test_vn_cards_sides_and_portraits(self):
-        v = hud.view(red_state())
+        st = lite_state()
+        st["player"]["name"] = "Name"
+        v = hud.view(st)
         urls = {"char:mira": "http://x/img/1"}
         blocks = hud.vn_blocks(self.NARR, v, urls)
         kinds = [b["type"] for b in blocks]
@@ -811,27 +897,6 @@ class ReviewRegressionTests(unittest.TestCase):
         for br in dom.getElementsByTagName("break"):
             self.assertEqual(br.parentNode.tagName, "voice")
 
-    def test_upgrade_uses_stored_skill_name(self):
-        import engine
-        import i18n
-        st = red_state()
-        st["player"]["ip"] = 200
-        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        with mock.patch("sys.stdout", io.StringIO()):
-            engine.main(["upgrade", "pistole"])
-        skills = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["skills"]
-        self.assertEqual(skills["Pistole"], 4)
-        self.assertNotIn("pistole", skills)
-
-    def test_damage_with_numeric_armor(self):
-        import engine
-        import i18n
-        rpgpaths.save_json(rpgpaths.STATE_PATH, dict(STATE, armor=2, hp=11, max_hp=11))
-        with mock.patch("random.randint", side_effect=[3, 4]), mock.patch("sys.stdout", io.StringIO()):
-            engine.main(["damage", "2d6"])
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        self.assertEqual((st["hp"], st["armor"]), (6, 1))  # 7 - SP 2 = 5 damage, armor ablated
-
     def test_hud_survives_odd_location_and_map(self):
         st = red_state()
         st["location"]["notes"] = ["verregnet", "Polizei"]
@@ -890,17 +955,19 @@ class PromptLimitTests(unittest.TestCase):
     def test_handbook_covers_every_hud_event_and_command(self):
         with open(os.path.join(ROOT, "prompts", "gm_handbook.md"), encoding="utf-8") as f:
             book = f.read()
-        for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create", "engine.py create", "toggle_pause", "travel", "use_item", "upgrade_skill", "start_webui",
-                     "check", "damage", "deathsave", "heal", "luck", "humanity", "ip <", "upgrade", "discover",
-                     "--look", "--place-look", "GM NOTE", "--tab"):
+        for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create",
+                     "engine.py create", "toggle_pause", "travel", "use_item", "equip_item", "upgrade_skill",
+                     "action_with_item", "start_webui", "restart_webui", "run:", "status", "check", "attack",
+                     "damage", "heal", "luck", "credits", "item add", "equip", "quest add", "contact", "xp",
+                     "upgrade", "discover", "turn.py", "ACTIONS:", "LOG:", "LOOK:", "PLACE:", "ALERT:",
+                     "GM NOTE", "--tab", "newgame"):
             self.assertIn(word, book)
 
 
 class CharacterCreationTests(unittest.TestCase):
     FORM = ("Responded with: action: create_character, cc_name: Vex, cc_handle: Glitch, cc_gender: weiblich, "
-            "cc_role: Netrunner – Hackt sich durchs Netz und durch Sicherheitssysteme., cc_INT: 8, cc_REF: 7, "
-            "cc_DEX: 6, cc_TECH: 8, cc_COOL: 5, cc_WILL: 6, cc_LUCK: 5, cc_MOVE: 5, cc_BODY: {body}, cc_EMP: 6, "
-            "cc_look: young woman, neon green braids, scar")
+            "cc_role: Netrunner – whatever the description says, cc_BODY: {body}, cc_REF: 1, cc_TECH: 2, "
+            "cc_MIND: 1, cc_PRES: 0, cc_look: young woman, neon green braids, scar")
 
     def setUp(self):
         import engine
@@ -925,37 +992,47 @@ class CharacterCreationTests(unittest.TestCase):
         dumped = json.dumps(form, ensure_ascii=False)
         self.assertIn('"options": ["männlich", "weiblich"]', dumped)
         self.assertNotIn("divers", dumped)
-        self.assertEqual(sum(1 for c in form["children"][2]["children"] if c["type"] == "slider"), 10)
+        sliders = [c for c in form["children"][2]["children"] if c["type"] == "slider"]
+        self.assertEqual(len(sliders), 5)
+        self.assertEqual(sum(x["value"] for x in sliders), 4)  # the start values are already valid
+        self.assertEqual((sliders[0]["min"], sliders[0]["max"]), (-1, 3))
 
     def test_create_valid_character(self):
-        out = self.run_engine("create", self.FORM.format(body=4))
+        out = self.run_engine("create", self.FORM.format(body=0))
         self.assertIn("CREATED", out)
+        self.assertNotIn("adjusted", out)
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
         p = st["player"]
         self.assertTrue(st["character_created"])
         self.assertFalse(st["paused"])
         self.assertEqual((p["name"], p["gender"], p["role"]), ("Vex", "female", "Netrunner"))
-        self.assertEqual(p["max_hp"], 35)  # 10 + 5 * ceil((4+6)/2)
-        self.assertEqual(p["humanity"], 58)  # EMP 6 * 10 - Neural-Link 2
+        self.assertEqual(p["stats"], {"BODY": 0, "REF": 1, "TECH": 2, "MIND": 1, "PRES": 0})
+        self.assertEqual((p["hp"], p["max_hp"], p["luck"]), (10, 10, {"cur": 3, "max": 3}))  # 10 + 2 x BODY
+        self.assertEqual(p["skills"]["Hacking"], 2)
+        self.assertEqual(p["equipped"]["weapon"], "Leichte Pistole")
+        self.assertEqual(st["ruleset"], "neon_ash_lite")
         self.assertEqual(p["look"], "young woman, neon green braids, scar")  # commas inside the value survive
         self.assertEqual(hud.load_visuals()["characters"]["vex"]["look"], p["look"])
 
     def test_wrong_sum_is_balanced_without_asking(self):
-        out = self.run_engine("create", self.FORM.format(body=8))  # sum 64
+        out = self.run_engine("create", self.FORM.format(body=3))  # sum 7
         self.assertIn("CREATED", out)
-        self.assertIn("scaled to 60", out)
+        self.assertIn("adjusted to 4 points", out)
         stats = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["stats"]
-        self.assertEqual(sum(stats.values()), 60)
-        self.assertTrue(all(2 <= v <= 8 for v in stats.values()))
-        self.assertGreaterEqual(stats["INT"], stats["COOL"])  # priorities kept
+        self.assertEqual(sum(stats.values()), 4)
+        self.assertTrue(all(-1 <= v <= 3 for v in stats.values()))
+        self.assertGreaterEqual(stats["BODY"], stats["REF"])  # priorities kept
+        self.assertGreaterEqual(stats["REF"], stats["PRES"])
 
     def test_all_sliders_maxed(self):
         import engine
         import i18n
-        self.assertEqual(set(engine.balance_stats({k: 8 for k in engine.STAT_KEYS}).values()), {6})
+        stats = engine.balance_stats({k: 3 for k in engine.STATS})
+        self.assertEqual(sum(stats.values()), 4)
+        self.assertLessEqual(max(stats.values()) - min(stats.values()), 1)  # evenly spread
 
     def test_missing_name_keeps_draft_for_form(self):
-        out = self.run_engine("create", self.FORM.format(body=4).replace("cc_name: Vex", "cc_name: "))
+        out = self.run_engine("create", self.FORM.format(body=0).replace("cc_name: Vex", "cc_name: "))
         self.assertIn("Name fehlt", out)
         self.assertFalse(rpgpaths.load_json(rpgpaths.STATE_PATH)["character_created"])
         form = json.dumps(hud.creation_form(), ensure_ascii=False)
@@ -963,8 +1040,9 @@ class CharacterCreationTests(unittest.TestCase):
         self.assertIn('"value": "Glitch"', form)
 
     def test_buttons_carry_their_event_name(self):
-        b = hud.button("Reisen", "travel", data={"to": "markt"})
-        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt", "gm": hud.GM_REMINDER})
+        b = hud.button("Reisen", "travel", data={"to": "markt"}, run='travel "markt"')
+        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt", "gm": hud.GM_REMINDER,
+                                               "run": 'python3 /root/rpg/engine.py travel "markt"'})
         self.assertEqual(hud.button("X", "flee")["action"]["data"]["action"], "flee")
 
 
@@ -998,7 +1076,9 @@ class LanguageTests(unittest.TestCase):
                 used |= set(re.findall(r'\bt\("([a-z_A-Z]+)"', f.read()))
         used |= {"ev_" + k[3:] + "_hint" for k in used if k.startswith("ev_")}
         used |= {k + "_hint" for _, k in self.engine.TRAVEL_EVENTS} | {k for _, k in self.engine.TRAVEL_EVENTS}
-        used |= {"stat_" + k for k in self.engine.STAT_KEYS}
+        used |= {"stat_" + k for k in self.engine.STATS} | {"stat_" + k + "_hint" for k in self.engine.STATS}
+        used |= {"skill_" + k for k in self.engine.load_skills()}
+        used = {k for k in used if not k.endswith("_")}  # t("stat_" + k): prefixes, covered above
         self.assertEqual(sorted(used - set(en)), [])
 
     def test_normalize(self):
@@ -1020,23 +1100,22 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(st["language"], "en")
         self.assertIn("Sector 1", st["location"]["name"])
         with open(rpgpaths.RULES_PATH, encoding="utf-8") as f:
-            self.assertIn("Rulebook", f.read())
+            self.assertIn("Rules", f.read())
         form = hud.creation_form()
         errors = []
         walk(form, errors)
         self.assertEqual(errors, [])
         dumped = json.dumps(form, ensure_ascii=False)
         self.assertIn('"options": ["male", "female"]', dumped)
-        self.assertIn("Hacks through the Net", dumped)
-        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=4).replace("weiblich", "female"))
+        self.assertIn("Netrunner – ", dumped)
+        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=0).replace("weiblich", "female"))
         self.assertIn("CREATED", out)
         p = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]
-        self.assertIn("Interface", p["skills"])
         self.assertIn("Perception", p["skills"])
-        self.assertEqual(p["inventory"][0]["name"], "Medium pistol")
-        self.assertIn("Perception 4", self.run_engine("check", "Wahrnehmung", "13"))  # German name still works
+        self.assertEqual(p["inventory"][1]["name"], "Light pistol")
+        self.assertIn("CHECK Perception (MIND +1, skill 1)", self.run_engine("check", "Wahrnehmung", "13"))
         ui = json.dumps(hud.build_hud(rpgpaths.load_json(rpgpaths.STATE_PATH), "x"), ensure_ascii=False)
-        for german in ("Aktion", "Rucksack", "Reisen", "Menschl", "Glück", "Ausrüsten", "Standort"):
+        for german in ("Aktion", "Rucksack", "Reisen", "Glück", "Ausrüsten", "Standort", "Fertigkeit"):
             self.assertNotIn(german, ui)
         self.assertIn("⚙️ Settings", ui)
         self.assertIn('"lang": "de"', ui)  # switch language from the settings tab
@@ -1088,11 +1167,11 @@ class LanguageTests(unittest.TestCase):
         for n in st["map"]["nodes"]:
             n["discovered"] = True
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        with mock.patch("random.randint", side_effect=[1, 4]):
+        with mock.patch("random.randint", side_effect=[1, 1, 3, 3]):  # event, kind 6 -> turf
             self.run_engine("travel", "datenfluss")
         ev = rpgpaths.load_json(rpgpaths.STATE_PATH)["pending_events"][0]
         self.assertTrue(ev.startswith("🚧 Trip to"), ev)
-        self.assertIn("Gang turf", ev)  # 4 + LUCK 5 // 2 = 6
+        self.assertIn("Gang turf", ev)
 
     def test_voices_follow_the_language(self):
         import providers
@@ -1116,10 +1195,15 @@ class LanguageTests(unittest.TestCase):
         for role, pack in self.engine.load_roles().items():
             for k in pack["skills"]:
                 self.assertIn(k, skills, role)
-        for lang in ("en", "de"):
-            st = red_state(lang)
-            for k in st["player"]["skills"]:
-                self.assertIsNotNone(self.engine.resolve_skill(k)[0], (lang, k))
+        for sid, info in skills.items():
+            self.assertIn(info["stat"], self.engine.STATS)
+            self.assertEqual(self.engine.resolve(info["de"]), ("skill", sid))
+        for role, pack in self.engine.load_roles().items():
+            self.assertEqual(len(pack["desc"]), 2, role)
+            for g in pack["gear"]:
+                self.assertIn(g["kind"], ("weapon", "armor", "consumable", "tool", "vehicle", "gear"), role)
+                if g["kind"] == "weapon":
+                    self.assertIn(g["skill"], skills, role)
         self.assertEqual([n["id"] for n in red_state("en")["map"]["nodes"]],
                          [n["id"] for n in red_state("de")["map"]["nodes"]])
 
@@ -1185,7 +1269,7 @@ class TurnReminderTests(unittest.TestCase):
     def test_game_buttons_carry_the_turn_reminder(self):
         b = hud.button("Go", "free_action", collect=["free_action"])
         self.assertEqual(b["action"]["data"]["gm"], hud.GM_REMINDER)
-        self.assertIn("hud.py", hud.GM_REMINDER)
+        self.assertIn("turn.py", hud.GM_REMINDER)
         for ev in ("set_language", "create_character"):  # passed to engine.py verbatim
             self.assertNotIn("gm", hud.button("x", ev)["action"]["data"])
 
@@ -1225,6 +1309,66 @@ class NewGameTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(d, "archive", archived, "visuals.json")))
         ui = json.dumps(hud.creation_form(), ensure_ascii=False)
         self.assertIn("set_language", ui)
+
+
+class TurnScriptTests(unittest.TestCase):
+    SCENE = ('[Narrator]: Regen trommelt.\n[Mira|f|ruhig]: "Du bist spät."\n[Narrator]: Sie schiebt einen Chip rüber.\n'
+             'ACTIONS: Chip nehmen | Nach dem Job fragen | Gehen\nLOG: Mira bietet einen Job an.\n'
+             'LOOK: Mira=young woman, silver undercut\nPLACE: smoky bar, neon signs\n')
+
+    def setUp(self):
+        rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
+        for f in (rpgpaths.SCENE_FILE, rpgpaths.LOG_PATH, hud.VISUALS_PATH):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def run_turn(self, text):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "turn.py")], input=text,
+                           capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def test_one_command_does_scene_log_looks_and_hud(self):
+        r = self.run_turn(self.SCENE)
+        lines = r.stdout.strip().split("\n")
+        self.assertEqual((lines[0], lines[-1], len(lines)), ("```kai-ui", "```", 3))
+        ui = json.loads(lines[1])
+        errors = []
+        walk(ui, errors)
+        self.assertEqual(errors, [])
+        dumped = json.dumps(ui, ensure_ascii=False)
+        self.assertEqual(len(ui["children"][-1]["tabs"]), 6)  # all tabs, every turn
+        for want in ("Erzähler: Regen trommelt.", "Du bist spät.", "Chip nehmen", '"action": "nach_dem_job_fragen"'):
+            self.assertIn(want, dumped)
+        for never in ("ACTIONS:", "LOG:", "LOOK:", "|f|", "[Narrator]"):
+            self.assertNotIn(never, dumped)
+        with open(rpgpaths.SCENE_FILE, encoding="utf-8") as f:
+            scene = f.read()
+        self.assertIn("[Mira|f|ruhig]", scene)  # voices for the WebUI
+        self.assertNotIn("ACTIONS", scene)
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            self.assertIn("Mira bietet einen Job an.", f.read())
+        vis = hud.load_visuals()
+        self.assertEqual(vis["characters"]["mira"]["look"], "young woman, silver undercut")
+
+    def test_parse_is_case_insensitive_and_caps_actions(self):
+        import turn
+        scene, opts = turn.parse("Text\nactions: a | b | c | d | e\nalert: T|M|success")
+        self.assertEqual(scene, "Text")
+        args = turn.build_args(scene, opts)
+        self.assertEqual(len(json.loads(args[args.index("--actions") + 1])), 4)
+        self.assertIn("T|M|success", args)
+
+    def test_soul_and_heartbeat_describe_the_lite_flow(self):
+        with open(os.path.join(ROOT, "prompts", "soul.txt"), encoding="utf-8") as f:
+            soul = f.read()
+        with open(os.path.join(ROOT, "prompts", "heartbeat.md"), encoding="utf-8") as f:
+            beat = f.read()
+        self.assertLessEqual(len(soul), 2600)
+        self.assertLessEqual(len(beat), 1000)
+        for want in ("turn.py", "engine.py status", "check", "never edit state.json", "ACTIONS:", "LOG:"):
+            self.assertIn(want, soul)
+        self.assertNotIn("hud.py --narration", soul)
 
 
 class GuttedSaveTests(unittest.TestCase):
