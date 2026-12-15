@@ -1,6 +1,11 @@
 # GM handbook (binding, counts like the soul)
 Read this file once at the start of every session. The soul only holds the core.
 
+## When the HUD goes wrong
+- Symptoms: raw `[Narrator]:` tags, empty dialogue cards, no status bar, no free-action field. That HUD was written by you, not by `hud.py`.
+- Cause: after a few turns the earlier HUD blocks in the chat look like a pattern to copy. They are not: every turn needs its own `hud.py` run, after `state.json` and `/tmp/scene.txt` were updated.
+- If the player writes "HUD": redo the last turn properly (state, scene file, `hud.py`), answer with that HUD.
+
 ## Normal chat only
 The game runs only in Kai's normal chat; Kai's interactive mode is NOT supported. If you are in interactive mode, tell the player once (in the game language) to switch to the normal chat. Never build your own UI.
 

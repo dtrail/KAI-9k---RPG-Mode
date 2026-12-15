@@ -271,5 +271,6 @@
   "restart_webui": "Restart WebUI",
   "w_restart": "🔄 Restart WebUI",
   "w_restarting": "Restarting WebUI…",
-  "w_restart_failed": "Restart failed – see /root/rpg_save/webui.log"
+  "w_restart_failed": "Restart failed – see /root/rpg_save/webui.log",
+  "w_scene_from": "Scene from {time}"
 }
