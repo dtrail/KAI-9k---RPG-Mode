@@ -1,6 +1,6 @@
 # Kai 9000 Text-RPG Engine ("Neon Ash" & World Generator)
 
-## 🚧 Status: WIP (work in progress)
+## Status: Stable / WIP (work in progress)
 
 **✅ *Stable*** - In the stable branch you always find the stable and playable build.
 **🚧 *master*** - This branch is actively in development. Expect bugs and updates that need a new game or a freshly pasted soul prompt.
