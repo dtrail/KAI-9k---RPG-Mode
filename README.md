@@ -81,6 +81,9 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
 
 The GM creates the save, starts the WebUI and shows the language picker, then the character form.
 
+> ⏳ **The first start takes a moment.** The model reads the handbook, creates the save and starts the WebUI before the first
+> HUD appears, and the first pictures are painted in the background. Give it a minute; later turns are faster.
+
 ---
 
 ## 🆓 Recommended setup: every feature, high quality, free
@@ -99,6 +102,10 @@ The GM creates the save, starts the WebUI and shows the language picker, then th
       Or **Edge voices** (free, no key, but an unofficial endpoint).
 6. **Save settings**, then tap *"Voice the last scene"* once (browsers block autoplay until the first tap).
    From then on every new scene is voiced automatically. Keep the WebUI open and exclude the browser from battery optimisation.
+7. **Tip: pin the WebUI tab** in your browser, so it stays open and you find it again with one tap after switching back to Kai.
+
+> ⏳ **Voices need a few seconds.** The WebUI waits until the whole scene is synthesized before it plays, so expect a short
+> pause after each turn, longer on the very first scene (voices are assigned, free tiers warm up, offline voices load the model).
 
 Why Gemini first: its free tier resets **every day**, while ElevenLabs' 10k credits (about 10k characters) are a **monthly**
 budget, which a few evenings of play use up. Exact free limits change often; check them in AI Studio and on elevenlabs.io.
@@ -218,7 +225,8 @@ The ⚙️ Settings tab in the HUD shows whether the WebUI runs and has *Open We
 
 **First time:** tick *"Enable voice narration"*, pick an engine, save, then tap *"Voice the last scene"* once.
 Browsers block autoplay until the page got one tap; after that new scenes play automatically.
-Keep the WebUI open in the browser while you play.
+Keep the WebUI open in the browser while you play; **pin the tab** so it doesn't get lost among other tabs.
+Each scene takes a few seconds to load before it plays, the first one a bit longer.
 
 ### 🔋 Android battery optimisation: important!
 
