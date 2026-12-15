@@ -58,8 +58,8 @@ The model clones the repo, installs what is missing, starts the WebUI and then w
 Install the "Neon Ash" text RPG from https://github.com/dtrail/KAI-9k---RPG-Mode into my sandbox and guide me through the setup.
 Talk to me in my language. Run the commands yourself with the shell tool; show me only short results, no long logs.
 
-1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull origin master`. Otherwise
-   `git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
+1. Code: if `/root/rpg` exists, run `cd /root/rpg && git pull`. Otherwise
+   `git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg`.
    If git fails with a link/rename error, run `git config --global core.createObject rename` and try again.
 2. Packages: check `python3 -c "import fastapi, uvicorn, pydantic"`. If that fails:
    `pip install -r /root/rpg/requirements.txt` (if pip refuses: add `--break-system-packages`),
@@ -79,8 +79,9 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
 1. Get Kai 9000: https://kai9000.com
 2. Clone the repository into the sandbox:
    ```bash
-   git clone https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
+   git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
    ```
+   This is the **stable** build. To try what is being developed, leave out `-b stable` (that is `master`).
 3. **Soul:** paste [`prompts/soul.txt`](prompts/soul.txt) into Kai's Soul / system instructions.
 4. **Heartbeat:** enable it in Kai's agent settings and paste [`prompts/heartbeat.md`](prompts/heartbeat.md).
    It runs silently, advances world time, rolls background events and sends a push notification when something happens.
@@ -123,29 +124,38 @@ budget, which a few evenings of play use up. Exact free limits change often; che
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
-2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`. Every change (damage, money, items, quests, travel)
-   is a short `engine.py` command too, so nothing gets forgotten or counted twice.
+2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`.
 3. The GM writes the scene with speaker tags and passes it to **one command**:
    ```
    python3 /root/rpg/turn.py <<'EOF'
    [Narrator]: Rain drums on the window.
    [Mira|f|calm]: "You're late, runner."
    ACTIONS: Take the chip | Ask about the job | Leave
+   DO: item add "Data chip" | contact "Mira" "offers a job"
    LOG: Met Mira, she offers a job.
    EOF
    ```
+   `DO:` lists what the scene changes: damage, money, items, quests, people, injuries. The scripts write it into the save before
+   the HUD is built. Nothing depends on the model's memory: every turn starts with the facts and the last scene from the files.
 4. The answer in the chat is **only the HUD block** turn.py printed. The scene is inside it as a visual novel:
    - the place picture on top,
    - narrator text labelled **Narrator:** (in German **Erzähler:**),
    - every spoken line as a card with the speaker's name and portrait,
-   - then the actions and the free-action field, and one button each for character, inventory, quests, map and settings.
-     These menus open on demand (Kai asks the model, so it takes a moment) and lead back to the same scene with
-     *↩ Back to the scene*. That keeps every turn short, so the model can't garble the HUD.
+   - then the actions and the free-action field.
+
+   The tabs ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map come with every answer: switch between them as often as
+   you like, without waiting. Only *⚙️ Settings* and the complete lists (*Show all*, *Upgrade*, *Equip*) are fetched on demand,
+   because Kai has to ask the model for them; *↩ Back to the scene* leads back.
 5. The WebUI voices exactly that scene; the story log is written automatically.
 
 If the GM forgets the scene text or reuses the old one, the scripts remind it (`GM NOTE`), and an old scene is never voiced twice.
 
-**Pause / resume:** the button below the story, or type "pause" / "resume". The heartbeat does nothing while paused.
+**Pause / resume:** the button in *⚙️ Settings*, or type "pause" / "resume". Your next action resumes the game by itself.
+The heartbeat does nothing while paused.
+
+> ⏱️ **Why a turn takes a while:** the scripts need about 0.1 seconds each. The time goes into the model, which types the scene
+> and then the whole HUD, and into Kai, which shows every command for at least 2 seconds. So the HUD is kept as short as Kai
+> allows, and one command does as much as possible.
 
 ---
 
@@ -161,10 +171,10 @@ Story first: the rules are short ([`rules.en.md`](rules.en.md) · [`rules.de.md`
 - **6 roles:** Netrunner, Solo, Techie, Medtech, Fixer, Nomad, each with skills, gear, credits and a bit of cyberware.
 - **HP** = 10 + 2 × Body; armor subtracts from damage; at a third or less −1 on checks; at 0 HP you're down, not dead.
 - **Weapons:** light 1d6, medium/heavy 2d6, very heavy 3d6. **Luck:** 3 points for rerolls.
-- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (upgrade buttons under 🧬 Character).
+- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (*Upgrade* under 🧬 Character).
 - **The GM never does the maths or edits the save.** `engine.py` has a short command for everything:
   `status`, `check`, `attack`, `damage`, `heal`, `luck`, `credits`, `item add|use|remove`, `equip`, `quest`, `contact`,
-  `xp`, `upgrade`, `travel`, `discover`. It refuses what can't happen (not enough money, item not there).
+  `condition`, `xp`, `upgrade`, `travel`, `discover`. It refuses what can't happen (not enough money, item not there).
 - **Custom worlds:** `engine.py init empty_world`, or ask the GM to generate a new world, rules and starting place.
 - Saves from the older rule sets: start a new game (the engine says so; the old game is archived).
 
@@ -194,8 +204,9 @@ The **🗺️ Map** shows a city map that reveals itself as you play:
 
 - Places live in `state.json` → `map.nodes` (position, type, danger, `discovered`, `visited`), roads in `map.edges`.
 - Unknown places stay hidden; places next to a known one show up as **?**.
-- With the WebUI running the map is a picture (`/map.svg`), otherwise an emoji grid. Either way it stays in the chat.
-- Travel buttons list every known place you can reach over known roads, with the tick cost.
+- With the WebUI running the map is a picture (`/map.svg`), otherwise a list of places (*Show all* adds an emoji map). Either way
+  it stays in the chat.
+- Below it you pick any known place you can reach over known roads, with the tick cost.
 
 ### 🚶 Travel rules
 
@@ -227,9 +238,11 @@ version is kept in `backups/`.
 **Update:**
 
 ```bash
-cd /root/rpg && git pull origin master
+cd /root/rpg && git pull
 bash /root/rpg/start_webui.sh restart
 ```
+
+This updates the branch you installed. To move to the other one: `cd /root/rpg && git fetch && git switch stable` (or `master`).
 
 Your save is never touched by Git. If the Soul or Heartbeat prompt changed, paste them into Kai again.
 
@@ -361,23 +374,25 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 🧩 For developers
 
-- **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`LOG:`/`LOOK:`/`PLACE:`/`ALERT:`/`TAB:` lines from stdin,
-  writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
-  A HUD shows one area; menus: `python3 /root/rpg/hud.py --tab inventory`, back to the last scene: `--tab action`.
+- **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`DO:`/`LOG:`/`LOOK:`/`PLACE:`/`ALERT:` lines from stdin, runs the `DO:` line
+  through `engine.py`, writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
+  The same call twice changes nothing twice; if the GM only corrects its text, the `DO:` line is not booked again.
+- **The model copies every HUD** a script prints, and that typing is most of the waiting time. `dump()` therefore prints the shortest
+  spelling Kai's parser accepts, lists show the newest entries (`--all` has the rest), and several choices
+  become one dropdown. `tests/kai_ui.py` is a port of that parser: the tests read every HUD the way the phone does.
+- **Pages on demand:** `python3 /root/rpg/hud.py --tab settings`, `--tab inventory --all`; back to the last scene: `--tab action`.
 - **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
-  makes the model invent the rest. `fitted_hud()` keeps every block below that: full lists fold into dropdowns first.
-- **Buttons** carry `action` (event), `run` (the exact command) and `gm` (one line on what comes next). Menu buttons run one command
-  that prints the finished menu. Story buttons end with `engine.py act "<choice>"`: it prints where things stand and the next
-  steps including the `turn.py` template. Models run an exact command far more reliably than they follow a reminder. If a turn
-  never reached `turn.py`, the next `act` tells the GM.
-  Areas: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
-  Extra values from extended rule sets show up automatically under Character.
+  makes the model invent the rest. `fitted_hud()` keeps every block below that.
+- **Buttons** carry `run` (the exact command) and `gm` (`story turn` or `menu`). Story buttons run `engine.py act "<choice>"`, items and
+  trips `act --use` / `act --travel`: it prints the story so far, where things stand and the next steps including the `turn.py`
+  template. Models run an exact command far more reliably than they follow a reminder. If a turn never reached `turn.py`,
+  the next `act` tells the GM. Extra values from extended rule sets show up automatically under Character.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
 - **Texts:** every player-facing text is in `lang/en.json` and `lang/de.json`; the WebUI page is `webui.html` with `{{keys}}`.
 - **Prompts:** `prompts/soul.txt` (about 2 KB, story and turn flow), `prompts/heartbeat.md` (under 1 KB),
   `prompts/gm_handbook.md` (reference the GM reads only when needed: commands, buttons, new game).
 - **Tests:** `python3 -m unittest discover -s tests`.
-- **Branches:** bigger changes go to `dev` first and reach `master` after testing.
+- **Branches:** development happens on `master`; a build that has proven itself goes to `stable`.
 
 ---
 

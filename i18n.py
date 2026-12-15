@@ -16,6 +16,7 @@ import os
 import re
 import string
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rpgpaths  # noqa: E402
@@ -100,18 +101,23 @@ def available():
     return {c: name(c) for c in out}
 
 
-_cache = {}
+_cache = {}  # code -> (when the file was last looked at, its path and date, texts)
 
 
 def _load(code):
+    """A language pack. Every single text asks for it: looking at the file each time took a third of a HUD's time."""
+    now, known = time.monotonic(), _cache.get(code)
+    if known and now - known[0] < 1:
+        return known[2]
+    stamp = None
     for d in (BUILTIN_DIR, save_pack_dir()):
         path = os.path.join(d, f"{code}.json")
         if os.path.exists(path):
-            key = (path, os.path.getmtime(path))
-            if key not in _cache:
-                _cache[key] = rpgpaths.load_json(path, {}) or {}
-            return _cache[key]
-    return {}
+            stamp = (path, os.path.getmtime(path))
+            break
+    pack = known[2] if known and known[1] == stamp else (rpgpaths.load_json(stamp[0], {}) or {}) if stamp else {}
+    _cache[code] = (now, stamp, pack)
+    return pack
 
 
 def has_pack(code):
@@ -196,6 +202,7 @@ def install(code, path):
     clean["_language"] = pack.get("_language") or LANG_NAMES.get(code, code)
     os.makedirs(save_pack_dir(), exist_ok=True)
     rpgpaths.save_json(os.path.join(save_pack_dir(), f"{code}.json"), clean)
+    _cache.clear()
     note = f" {len(problems)} key(s) fall back to English: " + "; ".join(problems[:10]) if problems else ""
     print(f"INSTALLED: {clean['_language']} ({code}), {len(clean) - 1}/{total} keys.{note}")
     return 0

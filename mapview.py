@@ -11,7 +11,7 @@ AndroidSVG: no filters, so the fog is done with radial-gradient "light" only.
 
 import hashlib
 import json
-from xml.sax.saxutils import escape
+from html import escape  # xml.sax would load the whole http and e-mail library: a third of every start
 import os
 import sys
 
@@ -92,7 +92,7 @@ def version(state):
     nodes, edges, here = map_data(state)
     # everything the picture shows: names (language switch, new game), positions, roads, legend language
     raw = json.dumps([nodes, edges, position(state), i18n.current(state)], sort_keys=True, default=str)
-    return hashlib.sha1(raw.encode()).hexdigest()[:10]
+    return hashlib.sha1(raw.encode()).hexdigest()[:5]  # the GM types it again in every HUD
 
 
 def _xy(n):
@@ -186,7 +186,7 @@ def grid(state):
             cells[r][c] = TYPE_STYLE.get(n.get("type"), DEFAULT_STYLE)[0]
     legend = []
     lang = i18n.current(state)
-    for n in nodes:
+    for n in sorted(nodes, key=lambda n: n["id"] != here):  # where the player is comes first
         if n.get("discovered"):
             mark = "📍" if n["id"] == here else TYPE_STYLE.get(n.get("type"), DEFAULT_STYLE)[0]
             legend.append(f"{mark} {n.get('name')}" + ("" if n.get("visited") or n["id"] == here else i18n.t("legend_unvisited", lang)))

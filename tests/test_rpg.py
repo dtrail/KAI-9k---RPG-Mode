@@ -15,8 +15,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAVE = tempfile.mkdtemp(prefix="rpg_test_save_")
 os.environ["RPG_SAVE_DIR"] = SAVE
 os.environ["RPG_SCENE_FILE"] = os.path.join(SAVE, "scene.txt")  # never touch the real /tmp/scene.txt
-sys.path.insert(0, ROOT)
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
+import i18n  # noqa: E402
+import kai_ui  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 import hud  # noqa: E402
@@ -66,7 +68,7 @@ NEON = {
     },
     "location": {"name": "Bar 'Datenfluss' – Sektor 3", "danger_level": 2, "notes": "Sicher."},
     "quests": [{"title": "Arasaka-Server-Raid", "status": "completed", "notes": "2.000 Cr erhalten."}],
-    "factions": {"Kurogane_Corp": 0}, "pending_events": [], "log_entries": [], "available_jobs": [],
+    "factions": {"Kurogane_Corp": -1}, "pending_events": [], "log_entries": [], "available_jobs": [],
 }
 
 
@@ -89,13 +91,41 @@ def walk(node, errors, path="root"):
             walk(c, errors, f"{path}.tabs[{i}][{j}]")
 
 
-def area(ui):
-    """Content of the one area a HUD shows (status … | area | divider | buttons to the others)."""
-    return ui["children"][-3]["children"]
+def shown(out):
+    """What Kai makes of a printed HUD. Kai drops what it does not know without a word: here that is an error."""
+    lines = out.strip().split("\n")
+    assert lines[-3] == "```kai-ui" and lines[-1] == "```" and lines[-4].startswith("GM:"), lines[-4:]
+    ui = kai_ui.read(lines[-2])
+    assert kai_ui.count(ui) == kai_ui.count(json.loads(lines[-2])), "a node got lost"
+    return ui
 
 
-def all_areas(st, **kw):
-    return [hud.build_hud(st, tab=k, **kw) for k in hud.TAB_KEYS]
+def tab(ui, name):
+    """Content of one tab of a HUD as Kai shows it."""
+    tabs = next(kai_ui.each(ui, "tabs"))["tabs"]
+    return next(x["children"] for x in tabs if x["label"] == i18n.t("tab_" + name))
+
+
+def sent(ui, **typed):
+    """{button label: the message the GM gets when the player presses it}."""
+    return {b["label"]: kai_ui.pressed(b, **typed) for b in kai_ui.each(ui, "button") if b["action"]["type"] == "callback"}
+
+
+def texts(ui):
+    """Every word the player can read."""
+    return "\n".join(str(v) for n in kai_ui.each(ui) for k, v in n.items()
+                     if k in ("value", "label", "text", "source", "message", "title", "name", "headers", "rows", "options"))
+
+
+def every_hud(st, **kw):
+    """The HUD of a turn and every page on demand, as Kai shows them."""
+    rpgpaths.save_json(rpgpaths.STATE_PATH, st)  # texts come in the language of the save
+    made = [hud.build_hud(st, **kw)] + [hud.build_hud(st, tab=k, alone=True, size=hud.SIZES_ALL[0]) for k in hud.TAB_KEYS[1:]]
+    for ui in made:
+        errors = []
+        walk(ui, errors)
+        assert not errors, errors
+    return [shown(f"GM:\n```kai-ui\n{hud.dump(ui)}\n```") for ui in made]
 
 
 class SceneTagTests(unittest.TestCase):
@@ -117,40 +147,47 @@ class HudTests(unittest.TestCase):
         rpgpaths.save_json(rpgpaths.STATE_PATH, STATE)
 
     def run_hud(self, *args):
-        out = subprocess.run([sys.executable, os.path.join(ROOT, "hud.py"), *args],
-                             capture_output=True, text=True, env=dict(os.environ), check=True).stdout
-        lines = out.strip().split("\n")
-        self.assertEqual(lines[0], "```kai-ui")
-        self.assertEqual(lines[-1], "```")
-        return json.loads(lines[1])
+        return shown(subprocess.run([sys.executable, os.path.join(ROOT, "hud.py"), *args],
+                                    capture_output=True, text=True, env=dict(os.environ), check=True).stdout)
 
-    def test_hud_is_valid_kai_ui(self):
+    def test_every_tab_is_in_the_hud_and_switches_without_the_model(self):
         ui = self.run_hud("--scene", "Test", "--actions", '[{"label":"A","event":"a"}]',
                           "--narration", "Text.\n[Dex]: Hi.", "--alert", "T|M|success")
-        errors = []
-        walk(ui, errors)
-        self.assertEqual(errors, [])
-        self.assertEqual([b["label"].split(" ", 1)[1] for b in ui["children"][-1]["children"]],
-                         ["Charakter", "Inventar", "Quests", "Karte", "Settings"])
-        self.assertIn("Drohnen", json.dumps(ui, ensure_ascii=False))
-        dumped = json.dumps(ui, ensure_ascii=False)
-        self.assertIn("Menschl. 48", dumped)  # humanity -> status badge
-        self.assertNotIn('["humanity", "48"]', json.dumps(self.run_hud("--tab", "charakter"), ensure_ascii=False))  # no repeat
+        tabs = next(kai_ui.each(ui, "tabs"))
+        self.assertEqual([x["label"].split(" ", 1)[1] for x in tabs["tabs"]], ["Aktion", "Charakter", "Inventar", "Quests", "Karte"])
+        self.assertEqual(tabs["selectedIndex"], 0)
+        self.assertEqual(sent(ui)["⚙️ Settings"], "Responded with: run: python3 /root/rpg/hud.py --tab settings, gm: menu")
+        for want in ("Drohnen", "Menschl. 48", "Kommlink", "Der kalte Datenkern", "Icebreaking", "Sektor 3"):
+            self.assertIn(want, texts(ui))
+        self.assertNotIn("humanity", texts(ui))  # a badge already, no second time under "Weitere Stats"
+        self.assertEqual(next(kai_ui.each(self.run_hud("--tab", "inventar"), "tabs"))["selectedIndex"], 2)
+
+    def test_short_spelling_looks_the_same(self):
+        for st in (STATE, NEON, red_state(), lite_state(), full_state()):
+            rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+            for name, alone in [(k, False) for k in hud.LOCAL_TABS] + [(k, True) for k in hud.TAB_KEYS]:
+                ui = hud.build_hud(st, "Fokus", [{"label": "A"}, {"label": "B"}], VisualNovelTests.NARR, [hud.alert("m", "t", "warning")],
+                                   name, None, {"loc:x": "http://x/1", "char:mira": "http://x/2"}, alone=alone)
+                self.assertEqual(kai_ui.read(json.loads(hud.dump(ui))), kai_ui.read(ui))
+
+    def test_one_broken_tab_costs_no_turn(self):
+        with mock.patch.object(hud, "tab_quests", side_effect=ValueError("odd")):
+            ui = shown(f"GM:\n```kai-ui\n{hud.dump(hud.build_hud(lite_state(), narration='[Narrator]: Regen.'))}\n```")
+        self.assertIn("odd", texts({"type": "column", "children": tab(ui, "quests")}))
+        self.assertIn("Regen.", texts({"type": "column", "children": tab(ui, "action")}))
+        self.assertIn("Stimpack", texts({"type": "column", "children": tab(ui, "inventory")}))
 
     def test_neon_ash_nested_save(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, NEON)
         ui = self.run_hud("--scene", "Viktor wartet.")
-        errors = []
-        walk(ui, errors)
-        self.assertEqual(errors, [])
-        badges = [b["value"] for b in ui["children"][0]["children"][0]["children"]]
+        badges = [b["value"] for b in kai_ui.each(ui, "badge")]
         self.assertEqual(badges, ["HP 3/11", "Essenz 5.5", "2370 Cr", "XP 3", "Edge 2/2", "PAUSIERT"])
-        self.assertEqual(ui["children"][0]["children"][0]["children"][0]["color"], "error")  # low HP
-        dumped = json.dumps([self.run_hud("--tab", k) for k in hud.TAB_KEYS], ensure_ascii=False)
-        for expected in ("Datenfluss", "2089-11-14 14:30", "Regenmantel", "Ausrüsten", "Nutzen",
-                         "Neural-Link", "Arasaka-Server-Raid", "Gefahr: 2/5", "Kurogane Corp",
-                         "Zustände: Blutung", "XP investieren"):
-            self.assertIn(expected, dumped)
+        self.assertEqual(next(kai_ui.each(ui, "badge"))["color"], "error")  # low HP
+        for want in ("Datenfluss", "2089-11-14 14:30", "Regenmantel", "Nutzen", "Neural-Link", "✅ 1", "Gefahr: 2/5",
+                     "Kurogane Corp -1", "Zustände: Blutung", "XP investieren"):
+            self.assertIn(want, texts(ui))
+        self.assertIn("Arasaka-Server-Raid", texts(self.run_hud("--tab", "quests", "--all")))
+        self.assertIn("Ausrüsten: Smartlink-Brille", texts(self.run_hud("--tab", "inventory", "--all")))
 
     def test_engine_on_nested_save(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, NEON)
@@ -209,9 +246,10 @@ class ServerTests(unittest.TestCase):
 
     def test_stop_button_in_hud_and_webui(self):
         with mock.patch.object(hud, "webui_running", return_value=True):
-            on = json.dumps(hud.tab_audio(), ensure_ascii=False)
+            on = json.dumps(hud.tab_settings(hud.view(STATE)), ensure_ascii=False)
         with mock.patch.object(hud, "webui_running", return_value=False):
-            off = [b for c in hud.tab_audio() if c["type"] == "row" for b in c["children"] if b["label"] == "WebUI beenden"]
+            off = [b for c in hud.tab_settings(hud.view(STATE)) if c["type"] == "row" for b in c["children"]
+                   if b["label"] == "WebUI beenden"]
         self.assertIn("bash /root/rpg/start_webui.sh stop; python3 /root/rpg/hud.py --tab settings", on)
         self.assertIs(off[0]["enabled"], False)
         self.assertIn('onclick="stopWebui()"', self.client.get("/").text)
@@ -452,6 +490,21 @@ def red_state(lang="de"):
     return st
 
 
+def full_state():
+    """A long game: many things, quests and people, the whole map, an injury."""
+    st = lite_state()
+    st["player"].update(xp=9, hp=7, conditions=["digital markiert", "Rippe geprellt"], inventory=st["player"]["inventory"] + [
+        {"name": f"Fund {i} aus Sektor {i}", "type": ("gear", "weapon", "consumable")[i % 3], "qty": 1 + i % 2, "value": 40 * i,
+         "effect": "ein altes Gerät mit einer langen Geschichte, die niemand mehr ganz erzählen kann"} for i in range(13)])
+    st["quests"] = [{"title": f"Auftrag {i}: Daten für den Hehler", "status": "done" if i % 3 else "active",
+                     "notes": "Den Kontakt finden, den Preis drücken und vor Sonnenaufgang zurück in der Bar sein"} for i in range(17)]
+    st["contacts"] = {f"Person {i}": "Hehler in Sektor 3, will den Chip zurück und zahlt gut dafür" for i in range(10)}
+    st["factions"] = {"Kurogane_Corp": -2, "Rostkrallen": 1, "Polizei": 0}
+    for n in st["map"]["nodes"]:
+        n["discovered"] = True
+    return st
+
+
 def lite_state(lang="de"):
     """Template + a created Neon Ash Lite netrunner (BODY 1, REF 1, TECH 2, MIND 0, PRES 0)."""
     st = red_state(lang)
@@ -653,35 +706,48 @@ class MapTests(unittest.TestCase):
         self.assertTrue(any("im Nebel" in x for x in legend))  # German save
 
     def test_hud_map_tab_with_and_without_server(self):
-        rpgpaths.save_json(rpgpaths.STATE_PATH, self.st)
         with mock.patch.object(hud, "webui_running", return_value=False):
-            tab = area(hud.build_hud(self.st, tab="map"))
-        self.assertEqual(tab[2]["type"], "table")
-        buttons = [b["label"] for c in tab if c["type"] == "column" for b in c["children"]]
-        self.assertEqual(sorted(buttons), ["Bar 'Datenfluss' – Sektor 3 · 2 Ticks", "Kiosk 24/7 – Sektor 1 · 2 Ticks"])
+            ui, page = every_hud(self.st)[0], every_hud(self.st)[4]
+        self.assertIn("🛒 Kiosk 24/7 – Sektor 1", texts({"type": "column", "children": tab(ui, "map")}))
+        self.assertNotIn("table", [n["type"] for n in tab(ui, "map")])  # the emoji map costs too much for every turn
+        self.assertEqual(len(next(kai_ui.each(page, "table"))["headers"]), 7)
+        buttons = sent({"type": "column", "children": tab(ui, "map")})
+        self.assertEqual(buttons["Bar 'Datenfluss' · 2 Ticks"],
+                         'Responded with: run: python3 /root/rpg/engine.py act --travel "datenfluss", gm: story turn')
+        self.assertIn("Kiosk 24/7 · 2 Ticks", buttons)
         with mock.patch.object(hud, "webui_running", return_value=True):
-            tab = area(hud.build_hud(self.st, tab="map"))
-        self.assertEqual(tab[2]["type"], "image")
-        self.assertIn("/map.svg?v=", tab[2]["url"])
+            content = tab(every_hud(self.st)[0], "map")
+        self.assertIn("/map.svg?v=", content[0]["url"])
+        self.assertEqual([n["type"] for n in content], ["image", "text", "row"])
+
+    def test_list_of_places_begins_with_where_the_player_is(self):
+        st = full_state()
+        st["location"] = {"name": "Containerhafen – Sektor 7", "node": "hafen"}
+        with mock.patch.object(hud, "webui_running", return_value=False):
+            places = next(kai_ui.each(tab(every_hud(st)[0], "map"), "list"))["items"]
+        self.assertTrue(places[0]["value"].startswith("📍 Containerhafen"), places[0])
+
+    def test_places_with_the_same_short_name_keep_their_sector(self):
+        for n in self.st["map"]["nodes"]:
+            if n["id"] == "datenfluss":
+                n["name"] = "Kiosk 24/7 – Sektor 9"
+        labels = sent({"type": "column", "children": tab(every_hud(self.st)[0], "map")})
+        self.assertLessEqual({"Kiosk 24/7 – Sektor 1 · 2 Ticks", "Kiosk 24/7 – Sektor 9 · 2 Ticks"}, set(labels))
 
     def test_lite_hud_badges_skill_totals_and_commands(self):
         st = lite_state()
-        st["player"]["xp"] = 2
-        with mock.patch.object(hud, "webui_running", return_value=False):
-            areas = all_areas(st)
-            h = {"type": "column", "children": areas}
-        badges = [b["value"] for b in areas[0]["children"][0]["children"][0]["children"]]
-        self.assertEqual(badges, ["HP 12/12", "Glück 3/3", "500 Cr", "XP 2", "Rüst 1"])
-        dumped = json.dumps(h, ensure_ascii=False)
-        self.assertIn('["Hacken", "2", "Technik +5"]', dumped)  # TECH 2 + 2 + Cyberdeck 1
-        self.assertIn('["Körper", "+1"]', dumped)
-        self.assertIn("Schießen → 2 (2 EP)", dumped)
-        self.assertNotIn("Hacken → 3", dumped)  # costs 3
-        self.assertIn('python3 /root/rpg/engine.py item use \\"Stimpack\\"', dumped)
-        self.assertIn('engine.py upgrade \\"Shooting\\"', dumped)
-        errors = []
-        walk(h, errors)
-        self.assertEqual(errors, [])
+        st["player"].update(xp=2, conditions=["digital markiert"])
+        ui, page = every_hud(st)[:2]
+        self.assertEqual([b["value"] for b in kai_ui.each(ui, "badge")], ["HP 12/12", "Glück 3/3", "500 Cr", "XP 2", "Rüst 1"])
+        self.assertIn("Zustände: digital markiert", texts(ui["children"][0]))  # visible in every tab
+        rows = next(kai_ui.each(tab(ui, "character"), "table"))["rows"]
+        self.assertIn(["Hacken 2", "+5"], rows)  # TECH 2 + 2 + Cyberdeck 1
+        self.assertIn("Körper +1", texts(ui))
+        self.assertEqual(sent(ui)["Steigern (2 XP)"], "Responded with: run: python3 /root/rpg/hud.py --tab character --all, gm: menu")
+        self.assertIn('run: python3 /root/rpg/engine.py upgrade "Shooting"; python3 /root/rpg/hud.py --tab character, gm: menu',
+                      sent(page)["Schießen → 2 (2 XP)"])
+        self.assertNotIn("Hacken → 3", texts(page))  # costs 3
+        self.assertIn('engine.py act --use "Stimpack"', sent(ui)["Nutzen: Stimpack"])
 
 
 class ProviderTests(unittest.TestCase):
@@ -778,12 +844,8 @@ class SaveGuardTests(unittest.TestCase):
         with open(rpgpaths.STATE_PATH, "w") as f:
             f.write("{kaputt")
         out = subprocess.run([sys.executable, os.path.join(ROOT, "hud.py"), "--scene", "x"],
-                             capture_output=True, text=True, env=dict(os.environ)).stdout.split("\n")
-        ui = json.loads(out[1])
-        errors = []
-        walk(ui, errors)
-        self.assertEqual(errors, [])
-        self.assertIn("Save missing", json.dumps(ui, ensure_ascii=False))  # no save -> English
+                             capture_output=True, text=True, env=dict(os.environ)).stdout
+        self.assertIn("Save missing", texts(shown(out)))  # no save -> English
         with mock.patch.object(hud, "build_hud", side_effect=KeyError("boom")), \
                 mock.patch("sys.stdout", io.StringIO()) as o:
             rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
@@ -809,9 +871,9 @@ class VisualNovelTests(unittest.TestCase):
         blocks = hud.vn_blocks(self.NARR, v, urls)
         kinds = [b["type"] for b in blocks]
         self.assertEqual(kinds, ["text", "card", "card", "card", "text"])
-        side = lambda b: b["children"][0]["contentAlignment"]
-        self.assertEqual([side(b) for b in blocks[1:4]], ["center_start", "center_end", "center_end"])
-        self.assertEqual(blocks[1]["children"][0]["children"][0]["imageUrl"], "http://x/img/1")
+        side = lambda b: b["children"][0].get("contentAlignment", "left")  # left is Kai's default
+        self.assertEqual([side(b) for b in blocks[1:4]], ["left", "center_end", "center_end"])
+        self.assertEqual(blocks[1]["children"][0]["imageUrl"], "http://x/img/1")
         self.assertNotIn("imageUrl", blocks[3]["children"][0]["children"][0])  # no picture -> initials
         self.assertEqual(blocks[1]["children"][1]["source"], "Mira")
 
@@ -854,6 +916,8 @@ class ImageLibraryTests(unittest.TestCase):
             items[0]["prompt"] = "a woman described differently"
             u2 = self.client.post("/api/visuals", json={"items": items}).json()["urls"]["char:mira"]
             self.client.get("/img/" + u2.rsplit("/", 1)[1])
+            old = "/img/" + self.providers.image_id("portrait", "char:mira") + "?v=12345678"  # HUDs from before
+            self.assertEqual(self.client.get(old).content, png)
         self.assertEqual(u1, u2)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1:], (512, 512))
@@ -862,7 +926,7 @@ class ImageLibraryTests(unittest.TestCase):
         with mock.patch("time.strftime", return_value="2099-01-01T00:00:00"):
             u3 = self.client.post("/api/visuals", json={"items": items}).json()["urls"]["char:mira"]
         self.assertNotEqual(u1, u3)
-        self.assertEqual(u1.split("?")[0], u3.split("?")[0])
+        self.assertRegex(u1, r"/img/[0-9a-f]{7}$")  # the GM types it again in every HUD
         self.assertIn("portrait", calls[0][0])
 
     def test_switch_off(self):
@@ -1015,7 +1079,7 @@ class ReviewRegressionTests(unittest.TestCase):
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         with mock.patch.object(hud, "webui_running", return_value=False), mock.patch("sys.stdout", io.StringIO()) as o:
             self.assertEqual(hud.main(["--scene", "x"]), 0)
-        self.assertTrue(o.getvalue().startswith("```kai-ui"))
+        self.assertIn("Vex", texts(shown(o.getvalue())))
         os.remove(rpgpaths.SETTINGS_PATH)
 
     def test_inline_speaker_tags(self):
@@ -1062,11 +1126,10 @@ class PromptLimitTests(unittest.TestCase):
         with open(os.path.join(ROOT, "prompts", "gm_handbook.md"), encoding="utf-8") as f:
             book = f.read()
         for word in ("set_language", "engine.py language", "free_action", "create_character", "hud.py --create",
-                     "engine.py create", "toggle_pause", "travel", "use_item", "equip_item", "upgrade_skill",
-                     "action_with_item", "start_webui", "restart_webui", "stop_webui", "run:", "status", "check", "attack",
-                     "damage", "heal", "luck", "credits", "item add", "equip", "quest add", "contact", "xp",
-                     "upgrade", "discover", "turn.py", "ACTIONS:", "LOG:", "LOOK:", "PLACE:", "ALERT:",
-                     "GM NOTE", "--tab", "newgame"):
+                     "engine.py create", "travel", "gm: story turn", "gm: menu", "run:", "fill in", "status", "check", "attack",
+                     "damage", "heal", "luck", "credits", "item add", "equip", "quest add", "contact", "condition", "xp",
+                     "upgrade", "discover", "toggle", "act --use", "act --travel", "turn.py", "ACTIONS:", "DO:", "LOG:",
+                     "LOOK:", "PLACE:", "ALERT:", "GM NOTE", "--tab", "--all", "newgame"):
             self.assertIn(word, book)
 
 
@@ -1077,7 +1140,6 @@ class CharacterCreationTests(unittest.TestCase):
 
     def setUp(self):
         import engine
-        import i18n
         self.engine = engine
         rpgpaths.save_json(rpgpaths.STATE_PATH, red_state())
         for f in (engine.DRAFT_PATH, hud.VISUALS_PATH):
@@ -1132,7 +1194,6 @@ class CharacterCreationTests(unittest.TestCase):
 
     def test_all_sliders_maxed(self):
         import engine
-        import i18n
         stats = engine.balance_stats({k: 3 for k in engine.STATS})
         self.assertEqual(sum(stats.values()), 4)
         self.assertLessEqual(max(stats.values()) - min(stats.values()), 1)  # evenly spread
@@ -1145,12 +1206,15 @@ class CharacterCreationTests(unittest.TestCase):
         self.assertIn("Name fehlt", form)
         self.assertIn('"value": "Glitch"', form)
 
-    def test_buttons_carry_their_event_name(self):
-        b = hud.button("Reisen", "travel", data={"to": "markt"}, run='travel "markt"')
-        self.assertEqual(b["action"]["data"], {"action": "travel", "to": "markt", "gm": hud.GM_REMINDER,
-                                               "run": 'python3 /root/rpg/engine.py travel "markt"; '
-                                                      'python3 /root/rpg/engine.py act "Reisen"'})
-        self.assertEqual(hud.button("X", "flee")["action"]["data"]["action"], "flee")
+    def test_buttons_send_their_command_and_the_kind_of_turn(self):
+        read = lambda b: kai_ui.read(json.loads(hud.dump(b)))  # noqa: E731
+        self.assertEqual(kai_ui.pressed(read(hud.act_button("Tür hacken"))),
+                         'Responded with: run: python3 /root/rpg/engine.py act "Tür hacken", gm: story turn')
+        self.assertEqual(kai_ui.pressed(read(hud.menu_button("X", "inventory", 'x "y"'))),
+                         'Responded with: run: x "y"; python3 /root/rpg/hud.py --tab inventory, gm: menu')
+        ui = kai_ui.read(json.loads(hud.dump(hud.creation_form())))
+        for want in ("action: create_character", "engine.py create <<'EOF'", "cc_name: Vex"):
+            self.assertIn(want, sent(ui, cc_name="Vex")["Charakter erstellen"])
 
 
 class LanguageTests(unittest.TestCase):
@@ -1158,8 +1222,6 @@ class LanguageTests(unittest.TestCase):
 
     def setUp(self):
         import engine
-        import i18n
-        import i18n
         self.engine, self.i18n = engine, i18n
         for f in (rpgpaths.STATE_PATH, engine.DRAFT_PATH):
             if os.path.exists(f):
@@ -1198,10 +1260,9 @@ class LanguageTests(unittest.TestCase):
 
     def test_new_game_picker_then_english_world_and_form(self):
         self.run_engine("init")
-        picker = json.dumps(hud.creation_form(), ensure_ascii=False)
-        self.assertIn("set_language", picker)
-        self.assertIn("Deutsch", picker)
-        out = self.run_engine("language", "Responded with: action: set_language, lang: en")
+        picker = sent(kai_ui.read(json.loads(hud.dump(hud.creation_form()))), lang_other="Englisch")
+        self.assertEqual(picker["Deutsch"], "Responded with: run: python3 /root/rpg/engine.py language de, gm: menu")
+        out = self.run_engine("language", next(m for m in picker.values() if "set_language" in m))
         self.assertIn("LANGUAGE: English", out)
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
         self.assertEqual(st["language"], "en")
@@ -1221,11 +1282,11 @@ class LanguageTests(unittest.TestCase):
         self.assertIn("Perception", p["skills"])
         self.assertEqual(p["inventory"][1]["name"], "Light pistol")
         self.assertIn("CHECK Perception (MIND +1, skill 1)", self.run_engine("check", "Wahrnehmung", "13"))
-        ui = json.dumps(all_areas(rpgpaths.load_json(rpgpaths.STATE_PATH), scene="x"), ensure_ascii=False)
+        ui = json.dumps(every_hud(rpgpaths.load_json(rpgpaths.STATE_PATH), scene="x"), ensure_ascii=False)
         for german in ("Aktion", "Rucksack", "Reisen", "Glück", "Ausrüsten", "Standort", "Fertigkeit"):
             self.assertNotIn(german, ui)
         self.assertIn("⚙️ Settings", ui)
-        self.assertIn('"lang": "de"', ui)  # switch language from the settings tab
+        self.assertIn("engine.py language de", ui)  # switch language from the settings
 
     def test_german_world_and_legacy_saves(self):
         self.run_engine("init")
@@ -1331,9 +1392,8 @@ class NormalChatVnTests(unittest.TestCase):
 
     def test_scene_rendered_in_normal_mode(self):
         out, err = self.run_hud("--scene", "x", "--narration", '[Narrator]: Rain.\n[Mira|f|calm]: "Late."')
-        ui = json.loads(out.split("\n")[1])
-        action = area(ui)
-        self.assertEqual(action[0], {"type": "text", "value": "Narrator: Rain.", "style": "body"})
+        action = tab(shown(out), "action")
+        self.assertEqual(action[0]["value"], "Narrator: Rain.")
         self.assertEqual(action[1]["children"][1], {"type": "quote", "text": '"Late."', "source": "Mira"})
         self.assertNotIn("|f|", out)  # voice control parts never visible
         self.assertEqual(err, "")
@@ -1357,9 +1417,9 @@ class PlayerPortraitTests(unittest.TestCase):
         st["player"] = dict(st.get("player") or {}, name="Kade", look="tall, red hair", gender="male")
         items = hud.scene_visual_items(st, hud.view(st), "[Narrator]: Rain.")
         self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "a man, masculine face, male, tall, red hair"}, items)
-        tab = area(hud.build_hud(st, tab="character", urls={"char:kade": "http://x/kade.png"}))
-        self.assertEqual(tab[1]["children"][0]["imageUrl"], "http://x/kade.png")
-        self.assertEqual(tab[1]["children"][1]["children"][0]["value"], "Kade")
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        face, names = tab(kai_ui.read(hud.build_hud(st, urls={"char:kade": "http://x/kade.png"})), "character")[0]["children"]
+        self.assertEqual((face["imageUrl"], names["children"][0]["value"]), ("http://x/kade.png", "Kade"))
 
 
 class MapVersionTests(unittest.TestCase):
@@ -1371,13 +1431,15 @@ class MapVersionTests(unittest.TestCase):
         self.assertNotEqual(mapview.version(en), mapview.version(de))  # Kai must not show the cached English map
 
 
-class TurnReminderTests(unittest.TestCase):
-    def test_game_buttons_carry_the_turn_reminder(self):
-        b = hud.button("Go", "free_action", collect=["free_action"])
-        self.assertEqual(b["action"]["data"]["gm"], hud.GM_REMINDER)
-        self.assertIn("turn.py", hud.GM_REMINDER)
-        for ev, cmd in (("set_language", "engine.py language"), ("create_character", "engine.py create")):
-            self.assertIn(cmd, hud.button("x", ev)["action"]["data"]["gm"])
+class ButtonContractTests(unittest.TestCase):
+    """The soul is pasted into Kai by hand: buttons may only use what it explains."""
+
+    def test_soul_explains_what_buttons_send(self):
+        with open(os.path.join(ROOT, "prompts", "soul.txt"), encoding="utf-8") as f:
+            soul = f.read()
+        for want in (f"`gm: {hud.MENU}`", "`run:` is the exact command to run first", "engine.py act",
+                     "ONLY the kai-ui block turn.py printed, unchanged"):
+            self.assertIn(want, soul)
 
 
 class ExistingCharacterTests(unittest.TestCase):
@@ -1387,7 +1449,7 @@ class ExistingCharacterTests(unittest.TestCase):
         with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
             hud.main(["--create"])
         self.assertNotIn("cc_name", out.getvalue())
-        self.assertIn("open_area", out.getvalue())
+        self.assertIn("Ausführen", sent(shown(out.getvalue())))
         self.assertIn("already exists", err.getvalue())
 
 
@@ -1401,7 +1463,6 @@ class NewGameTests(unittest.TestCase):
         os.makedirs(os.path.join(d, "images"), exist_ok=True)
         out = io.StringIO()
         import engine
-        import i18n
         with mock.patch("sys.stdout", out):
             engine.main(["newgame"])
         self.assertIn("OLD GAME ARCHIVED", out.getvalue())
@@ -1424,7 +1485,7 @@ class TurnScriptTests(unittest.TestCase):
 
     def setUp(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
-        for f in (rpgpaths.SCENE_FILE, rpgpaths.LOG_PATH, hud.VISUALS_PATH):
+        for f in (rpgpaths.SCENE_FILE, rpgpaths.LOG_PATH, hud.VISUALS_PATH, rpgpaths.LATEST_SCENE_PATH, rpgpaths.OPEN_TURN_PATH):
             if os.path.exists(f):
                 os.remove(f)
 
@@ -1436,18 +1497,13 @@ class TurnScriptTests(unittest.TestCase):
 
     def test_one_command_does_scene_log_looks_and_hud(self):
         r = self.run_turn(self.SCENE)
-        lines = r.stdout.strip().split("\n")
-        self.assertEqual((lines[0], lines[-1], len(lines)), ("```kai-ui", "```", 3))
-        ui = json.loads(lines[1])
-        errors = []
-        walk(ui, errors)
-        self.assertEqual(errors, [])
-        dumped = json.dumps(ui, ensure_ascii=False)
-        self.assertEqual(len(ui["children"][-1]["children"]), 5)  # every other area is one button away
-        for want in ("Erzähler: Regen trommelt.", "Du bist spät.", "Chip nehmen", '"action": "nach_dem_job_fragen"'):
-            self.assertIn(want, dumped)
+        ui = shown(r.stdout)
+        for want in ("Erzähler: Regen trommelt.", "Du bist spät.", "Chip nehmen"):
+            self.assertIn(want, texts(ui))
+        self.assertEqual(sent(ui)["Nach dem Job fragen"],
+                         'Responded with: run: python3 /root/rpg/engine.py act "Nach dem Job fragen", gm: story turn')
         for never in ("ACTIONS:", "LOG:", "LOOK:", "|f|", "[Narrator]"):
-            self.assertNotIn(never, dumped)
+            self.assertNotIn(never, r.stdout)
         with open(rpgpaths.SCENE_FILE, encoding="utf-8") as f:
             scene = f.read()
         self.assertIn("[Mira|f|ruhig]", scene)  # voices for the WebUI
@@ -1463,7 +1519,117 @@ class TurnScriptTests(unittest.TestCase):
         self.assertEqual(scene, "Text")
         args = turn.build_args(scene, opts)
         self.assertEqual(len(json.loads(args[args.index("--actions") + 1])), 4)
-        self.assertIn("T|M|success", args)
+        self.assertIn("--alert=T|M|success", args)
+
+    DO = ('[Narrator]: Eine Klinge blitzt.\nDO: damage 3 --ap | credits -50 | quest add „Finde V“ "vor Sonnenaufgang" | '
+          'contact "V" "Kurierin" | condition add digital markiert | item add Keycard gold\nLOG: V ist weg.')
+
+    def player(self):
+        return rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]
+
+    def test_do_line_books_the_changes_before_the_hud(self):
+        ui = texts(shown(self.run_turn(self.DO).stdout))
+        st, p = rpgpaths.load_json(rpgpaths.STATE_PATH), self.player()
+        self.assertEqual((p["hp"], p["credits"], p["conditions"]), (9, 450, ["digital markiert"]))
+        self.assertEqual([(q["title"], q["notes"]) for q in st["quests"]], [("Finde V", "vor Sonnenaufgang")])
+        self.assertEqual(p["inventory"][-1]["name"], "Keycard gold")
+        for want in ("HP 9/12", "450 Cr", "Finde V", "V: Kurierin", "Zustände: digital markiert", "Keycard gold"):
+            self.assertIn(want, ui)
+
+    def test_the_same_turn_twice_books_nothing_twice(self):
+        self.run_turn(self.DO)
+        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        scene = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)
+        self.assertIn("already done", self.run_turn(self.DO).stdout)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), st)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH), scene)  # the WebUI voices nothing again
+        self.run_turn(self.DO.replace("blitzt", "blitzt auf"))  # the GM only corrects its text
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), st)
+        self.assertNotEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], scene["id"])
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read().count("V ist weg."), 1)
+
+    def test_a_change_made_by_command_is_not_booked_again(self):
+        command = lambda: subprocess.run([sys.executable, os.path.join(ROOT, "engine.py"), "credits", "-50"],  # noqa: E731
+                                         capture_output=True, env=dict(os.environ))
+        self.run_turn("[Narrator]: Der Wirt schiebt dir ein Glas hin.")
+        command()  # the GM forgot it in the scene, then shows the HUD again with the new number
+        self.run_turn("[Narrator]: Der Wirt schiebt dir ein Glas hin.\nDO: credits -50")
+        self.assertEqual(self.player()["credits"], 450)
+        for act in (False, True):  # with and without the first step of a turn
+            if act:
+                subprocess.run([sys.executable, os.path.join(ROOT, "engine.py"), "act", "Trinken"], capture_output=True, env=dict(os.environ))
+            command()
+            self.run_turn(f"[Narrator]: Runde {act}. Noch eins, sagt jemand hinter dir und lacht.\nDO: credits -50")
+            self.assertEqual(self.player()["credits"], 350 if act else 400)
+
+    def test_a_new_scene_without_act_books_its_own_changes(self):
+        self.run_turn("[Narrator]: Der erste Schuss trifft dich an der Schulter.\nDO: damage 3 --ap\nLOG: Kampf.")
+        self.run_turn("[Narrator]: Noch im Fallen siehst du das Messer, zu spät.\nDO: damage 3 --ap\nLOG: Kampf.")
+        self.assertEqual(self.player()["hp"], 6)
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read().count("Kampf."), 2)
+
+    def test_two_equal_changes_in_one_line_count_twice(self):
+        for _ in range(2):  # the second call is only a repetition
+            self.run_turn("[Narrator]: Zwei Treffer.\nDO: damage 3 --ap | damage 3 --ap")
+            self.assertEqual(self.player()["hp"], 6)
+
+    def test_a_refused_change_can_be_corrected_with_the_same_scene(self):
+        r = self.run_turn("[Narrator]: Klinge.\nDO: damage viel | xp 1 | hp -2 | dance | condition")
+        for want in ("DO failed 'damage viel'", "DO skipped 'dance'", "DO failed 'condition': something is missing"):
+            self.assertIn(want, r.stdout)
+        self.assertEqual((self.player()["hp"], self.player()["xp"]), (10, 1))
+        self.run_turn("[Narrator]: Klinge.\nDO: damage 3 | xp 1 | hp -2")
+        self.assertEqual((self.player()["hp"], self.player()["xp"]), (8, 1))  # 3 - armor 1
+
+    def test_what_cannot_be_paid_is_not_handed_over(self):
+        buy = ("[Narrator]: Der Händler schiebt dir das Gewehr hin.\nDO: item add Sturmgewehr | credits -800 | xp 1\n"
+               "LOG: Gewehr gekauft.")
+        had = self.player()["inventory"]
+        for _ in range(2):  # the second call is refused as well and not "already done"
+            r = self.run_turn(buy)
+            for want in ("NOT ENOUGH CREDITS", "DO skipped 'item add sturmgewehr': not paid"):
+                self.assertIn(want, r.stdout)
+            self.assertIn("Du hast nur 500 Cr", texts(shown(r.stdout)))  # the text tells of a purchase: the player must know
+            p = self.player()
+            self.assertEqual((p["credits"], p["inventory"], p["xp"]), (500, had, 1))
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read().count("Du hast nur 500 Cr"), 1)  # and so must the GM of the next turn
+        r = self.run_turn(buy.replace("-800", "-400"))  # a lower price for the same scene
+        p = self.player()
+        self.assertEqual((p["credits"], p["inventory"][-1]["name"], p["xp"]), (100, "Sturmgewehr", 1))
+        self.assertNotIn("Du hast nur", texts(shown(r.stdout)))
+
+    def test_a_refused_payment_is_not_remembered_as_done(self):
+        engine_py = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, "engine.py"), *a],  # noqa: E731
+                                              capture_output=True, env=dict(os.environ))
+        engine_py("act", "Zahlen")
+        engine_py("credits", "-800")
+        for left in (100, 100):  # first earned, then spent; the second call is only a repetition
+            self.run_turn("[Narrator]: Zahltag.\nDO: credits +400 | credits -800")
+            self.assertEqual(self.player()["credits"], left)
+
+    def test_do_lines_as_models_write_them(self):
+        import engine
+        import turn
+        for line, want in (
+                ("damage 1d6 | credits -50", [["damage", "1d6"], ["credits", "-50"]]),
+                ('quest add "A | B; C" "x"; xp 1', [["quest", "add", "A | B; C", "x"], ["xp", "1"]]),
+                ("quest add „Finde V“ «bald»", [["quest", "add", "Finde V", "bald"]]),
+                ("contact \"V\" \"it's bad\"", [["contact", "V", "it's bad"]]),
+                ("item add 'Data chip' | item add Dex's knife", [["item", "add", "Data chip"], ["item", "add", "Dex's", "knife"]]),
+                ("`python3 /root/rpg/engine.py damage 2`", [["damage", "2"]]), ("Damage: 2", [["damage", "2"]]),
+                ('item add "Key', [["item", "add", "Key"]]), ("<what this scene changes>", []), ("Nichts", []), ("", [])):
+            self.assertEqual(engine.parse_do(line), want, line)
+        for block in ("DO: xp 1 | heal 2", "**DO:** xp 1 | heal 2", "DO:\n- xp 1\n- heal 2", "CHANGES: xp 1 | heal 2"):
+            scene, opts = turn.parse(f"[Narrator]: Rain.\n{block}\nLOG: x")
+            self.assertEqual((scene, engine.parse_do(" | ".join(opts["DO"]))), ("[Narrator]: Rain.", [["xp", "1"], ["heal", "2"]]), block)
+
+    def test_values_starting_with_a_dash_cost_no_turn(self):
+        ui = texts(shown(self.run_turn("[Narrator]: Au.\nALERT: -3HP|Treffer|error\nLOOK: -Mira=woman\nPLACE: -dark").stdout))
+        self.assertIn("Treffer", ui)
+        self.assertIn("Au.", ui)
 
     def test_soul_and_heartbeat_describe_the_lite_flow(self):
         with open(os.path.join(ROOT, "prompts", "soul.txt"), encoding="utf-8") as f:
@@ -1506,11 +1672,11 @@ class NoCharacterTests(unittest.TestCase):
 
     def test_every_setup_step_prints_the_next_screen(self):
         self.assertIn("lang_other", self.run_engine("newgame"))
-        out = self.run_engine("language", "Responded with: action: set_language, lang: de, gm: "
-                              + hud.FORM_REMINDERS["set_language"])
-        self.assertIn("cc_BODY", out)
-        out = self.run_engine("create", CharacterCreationTests.FORM.format(body=0).replace(
-            "create_character,", "create_character, gm: " + hud.FORM_REMINDERS["create_character"] + ","))
+        picker = shown(self.run_engine("newgame"))
+        msg = sent(picker, lang_other="Deutsch")["Use this language"]  # the player presses, the GM passes the whole message on
+        form = shown(self.run_engine("language", msg))
+        out = self.run_engine("create", sent(form, **dict(x.split(": ", 1) for x in re.split(
+            r", (?=cc_)", CharacterCreationTests.FORM.format(body=0))[1:]))["Charakter erstellen"])
         self.assertIn("CREATED: Vex", out)
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]["stats"]["TECH"], 2)
 
@@ -1761,10 +1927,14 @@ class ReviewRound2Tests(unittest.TestCase):
         self.assertIn("CREATED", r.stdout)
         self.assertEqual(self.st()["player"]["handle"], '$hade `x` "Q"')
         import shlex
-        for name in ('Deck "Nova"', "$5 chip", "it's", "Light pistol"):
-            card = hud.item_card({"name": name, "type": "weapon"})
-            run = card["children"][1]["children"][0]["action"]["data"]["run"]
-            self.assertEqual(shlex.split(run.split("; python3")[0])[-1], name)
+        for name in ('Deck "Nova"', "$5 chip", "it's", "Heavy pistol"):
+            st = lite_state()
+            st["player"]["inventory"] = [{"name": name, "type": "weapon"}, {"name": name + "x", "type": "consumable"}]
+            page = sent(every_hud(st)[2])
+            run = re.search(r"run: (.*); python3 /root/rpg/hud.py --tab inventory, gm: menu$", page["Ausrüsten: " + name])[1]
+            self.assertEqual(shlex.split(run)[1:], ["/root/rpg/engine.py", "equip", name])
+            run = re.search(r"run: (.*), gm: story turn$", page[f"Nutzen: {name}x"])[1]
+            self.assertEqual(shlex.split(run)[1:], ["/root/rpg/engine.py", "act", "--use", name + "x"])
 
     def test_incomplete_map_place_is_repaired(self):
         st = self.st()
@@ -1772,8 +1942,9 @@ class ReviewRound2Tests(unittest.TestCase):
         st["map"]["edges"].append(["kiosk", "x1"])
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         out = self.run_hud("--scene", "x")
-        self.assertIn('"open_area"', out)
-        self.assertNotIn("Notfall-HUD", out + self.run_hud("--tab", "map"))
+        self.assertIn("x1", texts({"type": "column", "children": tab(shown(out), "map")}))
+        for never in ("Notfall-HUD", i18n.t("tab_error", err="")[:20]):
+            self.assertNotIn(never, out + self.run_hud("--tab", "map", "--all"))
 
     def test_map_version_knows_the_road(self):
         import mapview
@@ -1808,8 +1979,7 @@ class ReviewRound2Tests(unittest.TestCase):
         self.assertNotEqual(hud.subject_key("Михаил"), hud.subject_key("Анна"))
         self.assertNotEqual(server.speaker_key_from_name("Михаил"), server.speaker_key_from_name("Анна"))
         self.assertNotEqual(turn.slug("Атаковать"), turn.slug("Бежать"))
-        ui = json.dumps(hud.build_hud(self.st(), "x", [{"label": "Бежать", "event": "e"}]), ensure_ascii=False)
-        self.assertIn('"choice": "Бежать"', ui)
+        self.assertIn('engine.py act "Бежать"', sent(every_hud(self.st(), scene="x", actions=[{"label": "Бежать"}])[0])["Бежать"])
 
     def test_player_portrait_follows_the_form_not_the_tag(self):
         self.assertEqual(hud.known_gender("vex", "Vex", ["Vex", "m"], {"gender": "female"}), "woman")
@@ -1875,14 +2045,15 @@ class KaiLimitTests(unittest.TestCase):
         packed = json.dumps({"success": True, "stdout": o.getvalue(), "stderr": e.getvalue()}, ensure_ascii=False)
         self.assertLess(hud.utf16(o.getvalue()), 15000)
         self.assertLess(hud.utf16(packed), 20000)
-        return json.loads(o.getvalue().split("\n")[1])
+        return shown(o.getvalue())
 
-    def menu(self, name):
+    def menu(self, *args):
         with mock.patch("sys.stdout", io.StringIO()) as o, mock.patch("sys.stderr", io.StringIO()) as e:
-            hud.main(["--tab", name])
+            hud.main(["--tab", *args])
         self.assertEqual(e.getvalue(), "")
+        self.assertIn(hud.GM_MENU, o.getvalue())
         self.assertLess(hud.utf16(o.getvalue()), 13000)
-        return json.loads(o.getvalue().split("\n")[1])
+        return shown(o.getvalue())
 
     def change(self, **player):
         st = rpgpaths.load_json(rpgpaths.STATE_PATH)
@@ -1891,85 +2062,165 @@ class KaiLimitTests(unittest.TestCase):
             n["discovered"] = True
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
 
-    def test_turn_stays_small_and_menus_lead_back_to_the_story(self):
-        ui = json.dumps(self.turn("[Narrator]: Regen.\n[Mira|f]: \"Hallo.\"\nACTIONS: Fliehen | B"), ensure_ascii=False)
-        self.assertLess(len(ui), 4000)
+    SCENE = "[Narrator]: Regen.\n[Mira|f]: \"Hallo.\"\nACTIONS: Fliehen | B"
+
+    def test_a_turn_stays_small(self):
+        """The model types the whole HUD again: its length is the waiting time of a round (200 tokens = 1 second)."""
+        for st, most in ((lite_state(), 4300), (full_state(), 6600)):
+            with mock.patch.object(hud, "webui_running", return_value=True):
+                self.assertLess(len(hud.dump(hud.fitted_hud(st, narration=self.SCENE, urls={"loc:x": "http://127.0.0.1:8000/img/0123456"}))), most)
+        st["quests"] *= 30
+        st["player"]["inventory"] *= 10
+        st["contacts"] = {f"P{i}": "x" * 300 for i in range(300)}
+        self.assertLess(len(hud.dump(hud.fitted_hud(st, narration=self.SCENE))), most)  # and it stops growing
+
+    def test_menus_keep_the_story_and_pages_lead_back(self):
+        self.turn(self.SCENE)
         voiced = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"]
-        inv = json.dumps(self.menu("inventory"), ensure_ascii=False)
-        self.assertIn('engine.py item use \\"Stimpack\\"', inv)
-        self.assertIn('hud.py --tab action', inv)
-        back = json.dumps(self.menu("action"), ensure_ascii=False)
-        for want in ("Regen.", "Hallo.", "Fliehen", "free_action"):
-            self.assertIn(want, back)
+        menu = self.menu("inventory")
+        self.assertEqual(next(kai_ui.each(menu, "tabs"))["selectedIndex"], 2)
+        for want in ("Regen.", "Hallo.", "Fliehen", "Freie Aktion"):
+            self.assertIn(want, texts({"type": "column", "children": tab(menu, "action")}))
+        for page in (self.menu("inventory", "--all"), self.menu("settings")):
+            self.assertEqual(list(kai_ui.each(page, "tabs")), [])
+            self.assertEqual(sent(page)[i18n.t("back_to_scene")], "Responded with: run: python3 /root/rpg/hud.py --tab action, gm: menu")
         self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], voiced)  # not voiced twice
 
-    def test_menu_actions_show_the_menu_again_story_actions_make_a_turn(self):
-        self.change(xp=9)
-        data = {}
-
-        def collect(n):
-            for x in n.values() if isinstance(n, dict) else n:
-                if isinstance(x, (dict, list)):
-                    collect(x)
-            if isinstance(n, dict) and n.get("type") == "button" and n["action"]["type"] == "callback":
-                data[n["action"]["event"]] = n["action"]["data"]
-        for k in hud.TAB_KEYS:
-            collect(self.menu(k))
-        for ev, k in (("equip_item", "inventory"), ("upgrade_skill", "character"), ("toggle_pause", "action"),
-                      ("start_webui", "settings")):
-            self.assertTrue(data[ev]["run"].endswith("; python3 /root/rpg/hud.py --tab " + k), ev)
-            self.assertEqual(data[ev]["gm"], hud.RUN_ONLY)
-        for ev in ("use_item", "travel"):
-            self.assertNotIn("hud.py", data[ev]["run"])
-            self.assertEqual(data[ev]["gm"], hud.GM_REMINDER)
-
     def test_full_game_folds_and_every_entry_stays_usable(self):
-        inv = [{"name": f"Chip „{i}“ 🔥", "type": t, "qty": 1, "effect": "x" * 90}
-               for i in range(20) for t in ("gear", "weapon", "consumable")]
+        inv = [{"name": f"Chip „{i}“ 🔥", "type": kind, "qty": 1, "effect": "x" * 90}
+               for i in range(20) for kind in ("gear", "weapon", "consumable")]
         self.change(inventory=inv)
-        ui = self.menu("inventory")
-        errors = []
-        walk(ui, errors)
-        self.assertEqual(errors, [])
-        txt = json.dumps(ui, ensure_ascii=False)
-        for sid, cmd in (("inv_use", "item use"), ("inv_equip", "equip")):
-            self.assertIn(f'engine.py {cmd} \\"<{sid}>\\"', txt)
-        self.assertIn('"inv_other"', txt)
+        content = {"type": "column", "children": tab(self.turn("[Narrator]: Regen."), "inventory")}
+        names = next(kai_ui.each(content, "select"))["options"]
+        self.assertEqual(len(names), 20)  # every consumable, one dropdown
+        self.assertEqual(sent(content, inv_use=names[3])["Nutzen"], 'Responded with: run: python3 /root/rpg/engine.py act --use '
+                         '"<inv_use>", gm: story turn, fill in <inv_use>, inv_use: ' + names[3])
+        self.assertIn("run: python3 /root/rpg/hud.py --tab inventory --all", sent(content)["Alles anzeigen · Ausrüsten"])
+        self.menu("inventory", "--all")
+
+    def test_pages_show_everything_of_a_long_game(self):
+        st = full_state()
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        inv, quests, places = (texts(self.menu(k, "--all")) for k in ("inventory", "quests", "map"))
+        for i in st["player"]["inventory"]:
+            self.assertIn(i["name"], inv)
+        for want in [q["title"] for q in st["quests"]] + list(st["contacts"]):
+            self.assertIn(want, quests)
+        self.assertIn("Kiosk 24/7 · 2 Ticks", places)
 
     def test_endless_scene_is_cut_at_the_end_not_in_the_middle(self):
-        ui = json.dumps(self.turn("[Narrator]: Anfang.\n" + ("[Mira|f]: \"" + "Du bist spät. " * 60 + "\"\n") * 30
-                                  + "ACTIONS: Fliehen"), ensure_ascii=False)
-        self.assertIn("Anfang.", ui)
-        self.assertIn("Fliehen", ui)
-        self.assertIn("free_action", ui)
+        ui = texts(self.turn("[Narrator]: Anfang.\n" + ("[Mira|f]: \"" + "Du bist spät. " * 60 + "\"\n") * 30 + "ACTIONS: Fliehen"))
+        for want in ("Anfang.", "Fliehen", "Freie Aktion", "Stimpack", "Kiosk 24/7"):  # and every tab is still there
+            self.assertIn(want, ui)
 
 
 class StoryTurnTests(unittest.TestCase):
     """2026-12-15: story buttons had only a reminder, no command: the GM wrote scene and HUD itself, nothing was voiced."""
     setUp, run_engine, turn = KaiLimitTests.setUp, KaiLimitTests.run_engine, KaiLimitTests.turn
 
-    def buttons(self, n):
-        if isinstance(n, dict):
-            if n.get("type") == "button" and n["action"]["type"] == "callback":
-                yield n
-            for v in n.values():
-                yield from self.buttons(v)
-        elif isinstance(n, list):
-            for v in n:
-                yield from self.buttons(v)
+    change, menu = KaiLimitTests.change, KaiLimitTests.menu
 
     def test_every_button_carries_an_exact_command(self):
-        self.turn("[Narrator]: Regen.\nACTIONS: Nimm den \"Chip\" | Zahle $5 | Geh")
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        scene = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)
         import shlex
-        for k in hud.TAB_KEYS:
-            for b in self.buttons(hud.build_hud(st, "", scene["actions"], scene["text"], tab=k)):
-                self.assertIn("run", b["action"]["data"], b["label"])
-        runs = {b["label"]: b["action"]["data"]["run"] for b in self.buttons(hud.build_hud(st, "", scene["actions"]))}
+        rpgpaths.save_json(rpgpaths.STATE_PATH, full_state())
+        ui = self.turn("[Narrator]: Regen.\nACTIONS: Nimm den \"Chip\" | Zahle $5 | Geh")
+        for page in [ui, self.menu("settings")] + [self.menu(k, "--all") for k in hud.LOCAL_TABS[1:]]:
+            for msg in sent(page).values():
+                run, gm = re.fullmatch(r"Responded with: run: (.*), gm: (.*)", msg).groups()
+                last = shlex.split(run.split("; ")[-1])
+                if gm == hud.MENU:  # comes back with a HUD
+                    self.assertTrue(last[1] == "/root/rpg/hud.py" or last[2] == "language", msg)
+                else:
+                    self.assertTrue(gm.startswith(hud.STORY), msg)
+                    self.assertEqual(last[1:3], ["/root/rpg/engine.py", "act"], msg)
         for label in ('Nimm den "Chip"', "Zahle $5", "Geh"):
-            self.assertEqual(shlex.split(runs[label])[1:], ["/root/rpg/engine.py", "act", label])
-        self.assertEqual(runs["Ausführen"], hud.ACT_CMD)  # typed text stands in the message
+            run = re.search("run: (.*), gm:", sent(ui)[label])[1]
+            self.assertEqual(shlex.split(run)[1:], ["/root/rpg/engine.py", "act", label])
+        self.assertEqual(sent(ui, free_action="Ich warte")["Ausführen"],
+                         "Responded with: run: python3 /root/rpg/engine.py act, gm: story turn, free_action: Ich warte")
+
+    def test_using_and_travelling_happen_in_the_same_call_and_only_once(self):
+        self.turn("[Narrator]: Regen.")
+        self.change(hp=1)
+        with mock.patch("random.randint", return_value=3):
+            out = self.run_engine("act", "--use", "Stimpack")
+            for want in ("PLAYER ACTION: use Stimpack", "already in the save", "USED Stimpack", "turn.py <<'EOF'"):
+                self.assertIn(want, out)
+            after = rpgpaths.load_json(rpgpaths.STATE_PATH)["player"]
+            self.assertGreater(after["hp"], 1)
+            self.assertIn("Already done", self.run_engine("act", "--use", "Stimpack"))
+            self.turn("[Narrator]: Besser.\nDO: item use \"Stimpack\"")  # the GM books it once more
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"], after)
+        with mock.patch.object(self.engine, "travel_event", return_value=(None, "x")):
+            out = self.run_engine("act", "--travel", "Kiosk 24/7 · 2 Ticks")  # as it stands in the dropdown
+        self.assertIn("PLAYER ACTION: travel to Kiosk 24/7", out)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["location"]["node"], "kiosk")
+
+    def test_pressing_every_button_works(self):
+        """What the GM does with a press: fill in the chosen entry, run the command, answer with the block or write the scene."""
+        import shlex
+        st = full_state()
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        pages = [self.turn("[Narrator]: Regen.\nACTIONS: Nimm den \"Chip\" | Zahle $5 | Geh")]
+        pages += [self.menu(k, "--all") for k in hud.LOCAL_TABS[1:]] + [self.menu("settings")]
+        menus = {n["id"]: n["options"] for ui in pages for n in kai_ui.each(ui, "select")}
+        self.assertEqual(set(menus), {"inv_use", "travel_to"})
+        runs = {re.search(r"run: (.*), gm: ", msg)[1] for ui in pages for msg in sent(ui).values()}
+        runs = {r for r in runs if "<" not in r} | {r.replace(f"<{sid}>", o) for r in runs for sid, options in menus.items()
+                                                    if f"<{sid}>" in r for o in options}
+        self.assertGreater(len(runs), 45)
+        for run in sorted(r for r in runs if "start_webui" not in r):
+            rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+            if os.path.exists(rpgpaths.OPEN_TURN_PATH):
+                os.remove(rpgpaths.OPEN_TURN_PATH)
+            with mock.patch("sys.stdout", io.StringIO()) as o, mock.patch("sys.stderr", io.StringIO()):
+                for cmd in run.split("; "):
+                    script, *args = shlex.split(cmd)[1:]
+                    {"/root/rpg/engine.py": self.engine, "/root/rpg/hud.py": hud}[script].main(args)
+            out = o.getvalue()
+            if "engine.py act" in run:
+                self.assertIn("turn.py <<'EOF'", out, run)
+                self.assertNotRegex(out, "Unknown|NOT DONE|not in the inventory|not used up|No known road", run)
+            else:
+                shown(out)
+            if re.search("--use|--travel|upgrade|equip|toggle|language", run):
+                self.assertNotEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), st, run)  # and it did something
+
+    def test_unfilled_placeholders_are_refused(self):
+        before = rpgpaths.load_json(rpgpaths.STATE_PATH)
+        for cmd in ("act --use <inv_use>", "act --travel <travel_to>", "act --travel", "damage <dice>", "item add <name>"):
+            self.assertIn("NOT DONE", self.run_engine(*cmd.split()), cmd)
+        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), before)
+        self.assertFalse(os.path.exists(rpgpaths.OPEN_TURN_PATH))
+        self.assertIn("PLAYER ACTION: what the player just wrote", self.run_engine("act", "<what the player does>"))
+
+    def test_act_tells_the_story_from_the_files(self):
+        """Facts never depend on the model's memory: a new chat knows as much as the old one."""
+        self.turn("[Narrator]: Regen über Sektor 3.\nDO: contact \"V\" \"will den Chip\" | condition add fiebrig\nLOG: V hat angerufen.")
+        out = self.run_engine("act", "Los")
+        for want in ("V hat angerufen.", "Regen über Sektor 3.", "V: will den Chip", "conditions: fiebrig", "Stimpack"):
+            self.assertIn(want, out)
+        rpgpaths.save_json(rpgpaths.STATE_PATH, full_state())
+        self.turn("[Narrator]: " + "Wort " * 900 + "Ende.")
+        out = self.run_engine("act", "Weiter")
+        self.assertIn("Last scene: … Wort", out)
+        self.assertIn("Ende.", out)
+        self.assertLess(len(out), 7000)
+        st = full_state()
+        st["pending_events"] = ["Drohne " * 99] * 70
+        st["contacts"] = {f"P{i}": "x" * 999 for i in range(99)}
+        st["quests"] = [{"title": f"Q{i}", "notes": "x" * 999, "status": "active"} for i in range(99)]
+        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
+        out = self.run_engine("act", "Und weiter")
+        self.assertLess(hud.utf16(out), 14500)  # Kai cuts at 15000, in the middle
+        for want in ("PLAYER ACTION: Und weiter", "P98", "Q98", "Never write a kai-ui block yourself."):
+            self.assertIn(want, out)
+
+    def test_conditions(self):
+        self.assertIn("ADD: broken arm. Now: broken arm", self.run_engine("condition", "add", "broken", "arm"))
+        self.assertIn("unchanged", self.run_engine("condition", "add", "Broken arm"))
+        self.assertIn("Now: none", self.run_engine("condition", "remove", "arm"))
+        self.assertIn("unchanged", self.run_engine("condition", "remove", "arm"))
 
     def test_act_hands_over_the_next_step_and_turn_closes_it(self):
         out = self.run_engine("act", "Den Chip nehmen")
@@ -1987,6 +2238,15 @@ class StoryTurnTests(unittest.TestCase):
         self.run_engine("act", "Fliehen")
         self.turn("[Narrator]: Regen.")  # the old scene again is no new turn
         self.assertIn("MISSED TURN: after the last action (Fliehen)", self.run_engine("act", "Klettern"))
+
+    def test_acting_ends_the_pause(self):
+        self.run_engine("pause")
+        out = self.run_engine("act", "Los")
+        self.assertIn("running again", out)
+        self.assertNotIn("PAUSED", out)
+        self.assertIn("turn.py <<'EOF'", out)
+        self.assertFalse(rpgpaths.load_json(rpgpaths.STATE_PATH)["paused"])
+        self.assertNotIn("running again", self.run_engine("act", "Los"))
 
     def test_act_without_a_character_leads_to_the_form(self):
         self.run_engine("newgame")
@@ -2018,5 +2278,5 @@ class HeartbeatTests(unittest.TestCase):
             self.run_engine("event", "Mirek ruft an.")
             return code
         with mock.patch("hud.main", slow):
-            self.assertIn("Drohne", json.dumps(self.turn("[Narrator]: Regen."), ensure_ascii=False))
+            self.assertIn("Drohne", texts(self.turn("[Narrator]: Regen.")))
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["pending_events"], ["Mirek ruft an."])

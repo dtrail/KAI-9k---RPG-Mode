@@ -14,14 +14,16 @@ Normal turns go through turn.py (scene as plain text -> this script). Direct use
                                 The scene is always rendered inside the HUD as a
                                 visual novel (narrator text, dialogue cards with
                                 portraits): the GM answers with the HUD block only.
+                                Without a new scene the last one is shown again.
 --alert                         extra alert, "title|message|severity"
                                 (severity: info, success, warning, error). Repeatable.
---tab                           area to show instead of the story: character, inventory,
-                                quests, map, settings (German names work too).
-                                action (or nothing) without a scene = the last scene again.
+--tab                           tab that is open first: character, inventory, quests, map
+                                (German names work too). settings = only the settings.
+--all                           only the area named by --tab, with its complete lists.
 
-Every answer shows ONE area. The model has to copy the whole block each turn, so a turn carries
-only status, story and actions; the other areas are one button away.
+Every HUD carries the story and all tabs; Kai switches them on the phone, without the model.
+The model has to type the whole block again each turn, so its length is most of the waiting time:
+lists are short here (--all shows the rest) and dump() prints the shortest spelling Kai understands.
 --create                        language picker (new game) or character-creation form.
 
 All player-facing text comes from lang/<code>.json via i18n.t() in the game language.
@@ -47,7 +49,8 @@ import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-TAB_KEYS = ["action", "character", "inventory", "quests", "map", "settings"]
+LOCAL_TABS = ["action", "character", "inventory", "quests", "map"]  # in every HUD; Kai switches them without the model
+TAB_KEYS = LOCAL_TABS + ["settings"]
 TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "inventory", "karte": "map",
                "audio": "settings", "tts": "settings", "einstellungen": "settings"}
 SLOT_KEYS = {"armor": "slot_armor", "head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
@@ -155,22 +158,20 @@ def text(value, style=None, bold=None, color=None):
     return n
 
 
-# Kai puts a button's data into the model's next message ("Responded with: action: x, gm: …").
-# Small models follow the newest message far better than the soul: after a few turns Gemini
-# stopped running any tool and invented HUDs. So every game button carries the turn reminder.
-# 2026-12-15: a reminder alone was not enough. Menu buttons had an exact command and worked, story buttons had
-# none and the model wrote scene and HUD itself (no voice, no log). So story buttons carry `engine.py act` too.
-GM_REMINDER = "story turn: run it, do the steps it prints, answer ONLY with the kai-ui block turn.py prints, never your own"
-ACT_CMD = "python3 /root/rpg/engine.py act"
-# The whole answer of these two goes to engine.py, which prints the next screen itself.
+# Kai puts a button's data into the model's next message: "Responded with: run: <command>, gm: <kind of turn>".
+# The model types every button again in every turn, so a button carries only its exact command. What to do after
+# that stands in the command's output: reading is cheap, and it is the newest text then. (2026-12-15: story buttons
+# with a reminder instead of a command made the model write scene and HUD itself: no voice, no log.)
+ENGINE = "python3 /root/rpg/engine.py "
+HUD_CMD = "python3 /root/rpg/hud.py --tab "
+STORY, MENU = "story turn", "menu"  # the soul explains both
+GM_BLOCK = "GM: answer ONLY with this kai-ui block, unchanged:"
+GM_MENU = "GM: a menu, no story turn. Answer ONLY with this kai-ui block, unchanged:"
+# Two forms go to engine.py as a whole; it prints the next screen itself.
 # Typed text travels through a quoted heredoc: quotes, $ and backticks in a name or look stay text.
-RUN_ONLY = "menu, no story turn: run it, answer ONLY with the kai-ui block it prints"
-FORM_REMINDERS = {
-    "set_language": "run the command in run: (typed language: engine.py language <<'EOF' + this whole message + EOF); "
-                    "answer ONLY with the kai-ui block it prints",
-    "create_character": "run engine.py create <<'EOF' + this whole message + EOF; "
-                        "CREATED = first scene with turn.py; otherwise answer ONLY with the kai-ui block it prints",
-}
+FORM_LANGUAGE = "run engine.py language <<'EOF' + this whole message + EOF; answer ONLY with the kai-ui block it prints"
+FORM_CHARACTER = ("run engine.py create <<'EOF' + this whole message + EOF; "
+                  "CREATED = first scene with turn.py; otherwise answer ONLY with the kai-ui block it prints")
 
 
 def arg(value):
@@ -179,25 +180,8 @@ def arg(value):
     return f'"{value}"' if not re.search(r'["$`\\!\n]', value) else shlex.quote(value)
 
 
-HUD_CMD = "python3 /root/rpg/hud.py --tab "
-
-
-def button(label, event, variant="outlined", data=None, collect=None, enabled=True, run=None, area=None, gm=None, act=None):
-    """run = engine command. area = this is a menu action: afterwards only that area is shown again, no story turn.
-    Everything else starts a story turn; act = what the player does, in words (default: the label, "" = typed text)."""
-    # Kai drops the event name when a button sends data ("Responded with: to: markt"),
-    # so the event always travels inside the data as "action". `run` = the exact engine command.
-    payload = {"action": event, **(data or {})}
-    cmds = [run if run.startswith("bash ") else "python3 /root/rpg/engine.py " + run] if run else []
-    if area and not gm:
-        cmds.append(HUD_CMD + area)
-    elif not gm and event not in FORM_REMINDERS:
-        words = label if act is None else act
-        cmds.append(ACT_CMD + (" " + arg(words) if words else ""))
-    if cmds:
-        payload["run"] = "; ".join(cmds)
-    payload["gm"] = gm or (RUN_ONLY if area else FORM_REMINDERS.get(event, GM_REMINDER))
-    action = {"type": "callback", "event": event, "data": payload}
+def button(label, variant, data, collect=None, enabled=True):
+    action = {"type": "callback", "data": data}
     if collect:
         action["collectFrom"] = collect
     n = {"type": "button", "label": label, "action": action, "variant": variant}
@@ -206,14 +190,66 @@ def button(label, event, variant="outlined", data=None, collect=None, enabled=Tr
     return n
 
 
+def act_button(label, variant="outlined", words=None, collect=None):
+    """Starts a story turn: `engine.py act <words>` (default: what stands on the button, "" = the typed text)."""
+    words = arg(label) if words is None else words
+    return button(label, variant, {"run": f"{ENGINE}act {words}".strip(), "gm": STORY}, collect)
+
+
+def menu_button(label, area, cmd="", variant="outlined", enabled=True):
+    """No story turn: run the command, then show the HUD with this tab open."""
+    return button(label, variant, {"run": (cmd + "; " if cmd else "") + HUD_CMD + area, "gm": MENU}, enabled=enabled)
+
+
+def each_button(v, entries, cmd, area=None):
+    """One button per entry = (button text, value for the command, …), each with its exact command. cmd = engine command
+    without its value, area = a menu action that comes back to this tab, otherwise it starts a story turn."""
+    after, gm = (f"; {HUD_CMD}{area}", MENU) if area else ("", STORY)
+    return [{"type": "row", "children": [
+        button(x[0], "outlined", {"run": f"{ENGINE}{cmd} {arg(x[1])}{after}", "gm": gm}) for x in entries[:v["most"]]]}] if entries else []
+
+
+def choices(v, sid, entries, label, cmd):
+    """A story turn with one of several things: a few buttons, or one dropdown that is shorter than many buttons.
+    entries = [(button text, value for the command, name in the dropdown)]."""
+    if v["alone"] or len(entries) <= 2:
+        return each_button(v, entries, cmd)
+    names = list(dict.fromkeys(name for _, _, name in entries))[:60]
+    # the chosen entry follows in the message as "<sid>: <name>"; engine.py notices a <sid> that nobody filled in
+    return [{"type": "select", "id": sid, "options": names, "selected": names[0]},
+            button(label, "tonal", {"run": f'{ENGINE}{cmd} "<{sid}>"', "gm": f"{STORY}, fill in <{sid}>"}, [sid])]
+
+
+# Kai's own defaults (KaiUiRenderer.kt): left out, the screen stays the same.
+DEFAULTS = {"button": ("variant", "filled"), "badge": ("color", "primary"), "alert": ("severity", "info"),
+            "text": ("style", "body")}
+
+
+def squeeze(n):
+    """The shortest spelling Kai reads as the same screen (KaiUiNodeBuilders.kt): a plain string is a text,
+    {"children": …} a column, {"data": …} a callback. The code here stays readable, the model types half."""
+    if isinstance(n, list):
+        return [squeeze(x) for x in n]
+    if not isinstance(n, dict):
+        return n
+    kind = n.get("type")
+    out = {k: squeeze(v) for k, v in n.items() if (k, v) != DEFAULTS.get(kind)}
+    if kind in ("text", "column", "callback", "open_url"):
+        del out["type"]
+    if kind == "text" and len(out) == 1:
+        return out["value"]
+    if kind == "text" and len(out) == 2 and out.get("style") == "title":
+        return {"title": out["value"]}
+    return out
+
+
 # Kai cuts a command's output at 15000 characters and the packed tool result (JSON: every quote counts
 # twice) at 20000, both times IN THE MIDDLE. The model then holds half a HUD and invents the rest. So every
-# HUD stays below that, with room for the lines of another command in the same call. Too big: the next
-# level folds more (see fitted_hud); the story itself is shortened last.
+# HUD stays below that, with room for the lines of another command in the same call.
 MAX_HUD, MAX_PACKED = 12500, 16000
-MAX_MENU = 8000  # menus fold earlier: less to copy, quicker answer
-NO_COPY, PICK_ITEMS, PICK_REST = 1, 2, 3  # drop copy buttons, items as one dropdown, travel/upgrades as dropdowns
-LIMITS = {4: (20, 160), 5: (10, 100), 6: (5, 60), 7: (2, 40)}  # level -> entries per list, characters per note
+# (entries per list, characters per note), the first that fits: for the tabs of every turn, for one area with --all
+SIZES = [(6, 60), (4, 50), (2, 40)]
+SIZES_ALL = [(60, 160), (25, 100), (10, 60), (5, 40)]
 
 
 def utf16(s):
@@ -222,16 +258,12 @@ def utf16(s):
 
 
 def dump(hud):
-    return json.dumps(hud, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(squeeze(hud), ensure_ascii=False, separators=(",", ":"))
 
 
-def fits(hud, most=MAX_HUD):
+def fits(hud):
     raw = dump(hud)
-    return utf16(raw) <= most and utf16(raw) + raw.count('"') + raw.count("\\") <= MAX_PACKED
-
-
-def limits(v):
-    return LIMITS.get(v.get("level", 0), (10 ** 6, 10 ** 6))
+    return utf16(raw) <= MAX_HUD and utf16(raw) + raw.count('"') + raw.count("\\") <= MAX_PACKED
 
 
 def clip(s, n):
@@ -239,25 +271,24 @@ def clip(s, n):
     return s if len(s) <= n else s[:max(1, n - 1)].rstrip() + "…"
 
 
-def few(v, seq, newest=False):
-    """-> (entries that still fit at this level, [a text node counting the rest])."""
-    seq, n = list(seq), limits(v)[0]
-    if len(seq) <= n:
-        return seq, []
-    return (seq[-n:] if newest else seq[:n]), [text(t("more_entries", n=len(seq) - n), "caption", color="secondary")]
+def note(v, s):
+    """A text of the save, shortened for the tabs. v["more"] = label of the button that leads to the whole area."""
+    short = clip(s, v["chars"])
+    if short != str(s):
+        v["more"] = v["more"] or t("show_all")
+    return short
 
 
-def picker(sid, names, label, event, cmd="", area=None):
-    """One dropdown + its button instead of a button per entry. The answer carries the choice as `<sid>: <entry>`."""
-    names = list(dict.fromkeys(map(str, names)))[:60]
-    first = f'python3 /root/rpg/engine.py {cmd} "<{sid}>"; ' if cmd else ""
-    if area:
-        gm = f"menu, no story turn: run {first}{HUD_CMD}{area} and answer ONLY with the kai-ui block it prints"
-    else:
-        gm = (f'story turn: run {first}{ACT_CMD} "{label}: <{sid}>", do the steps it prints, '
-              "answer ONLY with the kai-ui block turn.py prints, never your own")
-    return [{"type": "select", "id": sid, "options": names, "selected": names[0]},
-            button(label, event, "tonal", collect=[sid], gm=gm)]
+def few(v, entries):
+    """The newest entries that fit here."""
+    entries = list(entries)
+    if len(entries) > v["most"]:
+        v["more"] = v["more"] or t("show_all")
+    return entries[-v["most"]:]
+
+
+def bullets(lines):
+    return {"type": "list", "items": [text(x) for x in lines]}
 
 
 def alert(message, title=None, severity="info"):
@@ -460,10 +491,8 @@ def status_card(v):
         f"{who} ({role})" if role else who,
         v["location"], v["time"] or (t("tick", n=v["tick"]) if v["tick"] is not None else None),
     ) if x)
-    return {"type": "card", "children": [
-        {"type": "row", "children": badges},
-        text(line, "caption", color="secondary"),
-    ]}
+    return {"type": "card", "children": [{"type": "row", "children": badges}, text(line, "caption", color="secondary")] + (
+        [text(t("conditions", list=clip(fmt(v["conditions"]), 200)), "caption", color="error")] if v["conditions"] else [])}
 
 
 def vn_blocks(narration, v, urls):
@@ -485,11 +514,9 @@ def vn_blocks(narration, v, urls):
         avatar = {"type": "avatar", "name": name, "size": 64}
         if urls.get("char:" + key):
             avatar["imageUrl"] = urls["char:" + key]
-        out.append({"type": "card", "children": [
-            {"type": "box", "contentAlignment": "center_start" if sides[key] == "left" else "center_end",
-             "children": [avatar]},
-            {"type": "quote", "text": body, "source": name},
-        ]})
+        if sides[key] == "right":  # left is where a card puts it anyway
+            avatar = {"type": "box", "contentAlignment": "center_end", "children": [avatar]}
+        out.append({"type": "card", "children": [avatar, {"type": "quote", "text": body, "source": name}]})
     return out
 
 
@@ -517,27 +544,19 @@ def tab_action(v, scene, actions, narration, image=None, urls=None):
     ch = []
     backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
     if backdrop:
-        ch.append({"type": "image", "url": backdrop, "alt": v["location"] or t("place"), "aspectRatio": 1.5})
+        ch.append({"type": "image", "url": backdrop, "aspectRatio": 1.5})
     if image:
         ch.append(image)
     if narration:
         ch.extend(vn_blocks(narration, v, urls))
     if scene:
         ch.append(text(scene, "body", bold=bool(narration)))
-    row = []
     for i, a in enumerate(actions):
-        label = a.get("label") or a.get("event") or "?"
-        event = a.get("event") or label.lower().replace(" ", "_")
-        variant = a.get("variant") or ("filled" if i == 0 else "tonal" if i == 1 else "outlined")
-        row.append(button(label, event, variant, data={"choice": label, **(a.get("data") or {})}))
-    if row:
-        ch.append({"type": "column", "children": row})
+        label = str(a.get("label") or a.get("event") or "?") if isinstance(a, dict) else str(a)
+        ch.append(act_button(label, "filled" if i == 0 else "tonal" if i == 1 else "outlined"))
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
                "placeholder": t("free_action_hint", name=v["name"])})
-    ch.append({"type": "row", "children": [
-        button(t("do_it"), "free_action", "filled", collect=["free_action"], act=""),
-        button(t("resume") if v["paused"] else t("pause"), "toggle_pause", "text", run="toggle", area="action"),
-    ]})
+    ch.append(act_button(t("do_it"), "filled", "", ["free_action"]))
     return ch
 
 
@@ -562,8 +581,6 @@ def tab_character(v, urls=None):
         ch.append(text(t("humanity_line", cur=v["humanity"], max=v["max_humanity"] or "?",
                          emp=int(_num(v["humanity"]) // 10)), "caption",
                        color="error" if _num(v["humanity"]) < 20 else "secondary"))
-    if v["conditions"]:
-        ch.append(text(t("conditions", list=fmt(v["conditions"])), "caption", color="error"))
     extra_rows = []
     for k, val in v["extras"].items():
         if k.lower() in BADGE_EXTRAS:
@@ -579,41 +596,30 @@ def tab_character(v, urls=None):
         ch.append({"type": "table", "headers": [t("h_stat"), t("h_value")], "rows": extra_rows})
     points, label, need = (v["ip"], "IP", 20) if v["ip"] is not None else (v["xp"], "XP", 3)
     if points is not None and _num(points) >= need:
-        ch.append(button(t("invest", label=label, points=points), "open_levelup", "tonal"))
+        ch.append(act_button(t("invest", label=label, points=points), "tonal"))
     elif points is not None:
         ch.append(text(t("next_upgrade", label=label, points=points, need=need), "caption", color="secondary"))
     return ch
 
 
 def lite_character(v):
-    """Neon Ash Lite: 5 attributes, 10 skills with the value you roll, upgrade buttons."""
+    """Neon Ash Lite: 5 attributes, 10 skills with the value you roll, upgrades."""
     import engine
-    stats = v["stats"]
-    ch = [{"type": "table", "headers": [t("h_stat"), t("h_value")],
-           "rows": [[t("stat_" + k), signed(stats.get(k, 0))] for k in engine.STATS]},
-          text(t("skills"), "title")]
-    p = v["state"].get("player") or {}
+    stats, p = v["stats"], v["state"].get("player") or {}
+    ch = [text(" · ".join(f"{t('stat_' + k)} {signed(stats.get(k, 0))}" for k in engine.STATS))]
     rows, ups = [], []
     xp = int(_num(v["xp"]) or 0)
     for sid, info in engine.load_skills().items():
-        lvl = int(_num(v["skills"].get(sid, 0)))
-        gear, _ = engine.gear_bonus(p, sid)
-        total = int(_num(stats.get(info["stat"], 0))) + lvl + gear
-        rows.append([engine.skill_label(sid), str(lvl), t("stat_" + info["stat"]) + " " + signed(total)])
-        if lvl < engine.SKILL_MAX and xp >= lvl + 1:
-            ups.append(button(t("upgrade_to", skill=engine.skill_label(sid), lvl=lvl + 1, cost=lvl + 1),
-                              "upgrade_skill", "outlined", data={"skill": sid}, run=f'upgrade {arg(sid)}',
-                              area="character"))
-    ch.append({"type": "table", "headers": [t("h_skill"), t("h_level"), t("h_roll")], "rows": rows})
-    ch.append(text(t("roll_hint"), "caption", color="secondary"))
-    if v["conditions"]:
-        ch.append(text(t("conditions", list=fmt(v["conditions"])), "caption", color="error"))
-    ch.append(text(t("xp_line", xp=xp), "caption"))
-    if ups and v["level"] >= PICK_REST:
-        ch += picker("up_skill", [b["action"]["data"]["skill"] for b in ups],
-                     t("upgrade"), "upgrade_skill", "upgrade", "character")
-    elif ups:
-        ch.append({"type": "column", "children": ups})
+        name, lvl = engine.skill_label(sid), int(_num(v["skills"].get(sid, 0)))
+        rows.append([f"{name} {lvl}", signed(int(_num(stats.get(info["stat"], 0))) + lvl + engine.gear_bonus(p, sid)[0])])
+        if lvl < engine.SKILL_MAX and xp > lvl:
+            ups.append((t("upgrade_to", skill=name, lvl=lvl + 1, cost=lvl + 1), sid))
+    ch.append({"type": "table", "headers": [f"{t('h_skill')} ({t('h_level')})", t("h_roll")], "rows": rows})
+    ch.append(text(t("sheet_hint"), "caption", color="secondary"))
+    if v["alone"]:
+        return ch + each_button(v, ups, "upgrade", "character")
+    if ups:  # seldom needed: in the tab only the way there
+        v["more"] = f"{t('upgrade')} ({xp} XP)"
     return ch
 
 
@@ -637,56 +643,28 @@ def item_info(item):
     return name, desc, "use" if itype == "consumable" else "equip" if slot or itype in ("weapon", "armor") else "other"
 
 
-def item_card(item, copy=True):
-    name, desc, kind = item_info(item)
-    if kind == "use":
-        row = [button(t("use"), "use_item", "filled", data={"item": name}, run=f'item use {arg(name)}',
-                      act=f'{t("use")}: {name}')]
-    elif kind == "equip":
-        row = [button(t("equip"), "equip_item", "tonal", data={"item": name}, run=f'equip {arg(name)}', area="inventory")]
-    else:
-        row = [button(t("item_action"), "action_with_item", "outlined", data={"item": name},
-                      act=f'{t("item_action")}: {name}')]
-    if copy:
-        row.append({"type": "button", "label": t("copy"), "variant": "text",
-                    "action": {"type": "copy_to_clipboard", "text": t("copy_text", name=name)}})
-    return {"type": "card", "children": [text(desc, "body"), {"type": "row", "children": row}]}
-
-
-def item_picker(v):
-    """A full backpack: the lines, then one dropdown for each thing that can be done."""
-    infos = [item_info(it) for it in v["inventory"]]
-    shown, more = few(v, infos, newest=True)
-    ch = [{"type": "list", "items": [text(clip(desc, limits(v)[1])) for _, desc, _ in shown]}] + more
-    for kind, label, event, cmd, area in (("use", "use", "use_item", "item use", None),
-                                          ("equip", "equip", "equip_item", "equip", "inventory"),
-                                          ("other", "item_action", "action_with_item", "", None)):
-        names = [name for name, _, k in infos if k == kind][::-1]  # newest first
-        if names:
-            ch += picker("inv_" + kind, names[:limits(v)[0] * 3], t(label), event, cmd, area)
-    return ch
-
-
 def tab_inventory(v):
     eq = v["equipped"]
     slots = list(dict.fromkeys((DEFAULT_SLOTS if "body" in eq or not eq else []) + list(eq)))
-    lines = [text(f"{slot_label(s)}: {fmt(eq[s]) if eq.get(s) else t('empty_slot')}") for s in slots]
-    ch = [text(t("equipped_slots"), "title"), {"type": "list", "items": lines}, {"type": "divider"},
-          text(t("backpack"), "title")]
-    if not v["inventory"]:
-        ch.append(text(t("backpack_empty"), "caption", color="secondary"))
-    elif v["level"] >= PICK_ITEMS:
-        ch += item_picker(v)
-    else:
-        ch.extend(item_card(it, copy=v["level"] < NO_COPY) for it in v["inventory"])
-    ch.append({"type": "divider"})
+    items = [item_info(it) for it in v["inventory"]]
+    ch = [text(t("equipped_slots"), "title"),
+          bullets(f"{slot_label(s)}: {fmt(eq[s]) if eq.get(s) else t('empty_slot')}" for s in slots),
+          text(t("backpack"), "title"),
+          bullets(note(v, line) for _, line, _ in few(v, items)) if items else text(t("backpack_empty"), "caption")]
+    worn = {str(x.get("name")) if isinstance(x, dict) else str(x) for x in eq.values() if x}
+    use, wear = ([(f"{label}: {n}", n, n) for n in dict.fromkeys(str(n) for n, _, k in items[::-1] if k == kind)
+                  if n not in worn] for kind, label in (("use", t("use")), ("equip", t("equip"))))  # newest first
+    ch += choices(v, "inv_use", use, t("use"), "act --use")
+    if v["alone"]:
+        ch += each_button(v, wear, "equip", "inventory")
+    elif wear:  # seldom needed: in the tab only the way there
+        v["more"] = " · ".join(x for x in (v["more"], t("equip")) if x)
     if v["essence"] is not None:
         ess = t("essence_paren", v=fmt(v["essence"]) + (f" / {fmt(v['max_essence'])}" if v["max_essence"] else ""))
     elif v["humanity"] is not None:
         ess = t("humanity_paren", v=v["humanity"])
     else:
         ess = ""
-    ch.append(text(t("cyberware") + ess, "title"))
     cyber = []
     for c in v["cyberware"]:
         if isinstance(c, dict) and ("essence_cost" in c or "humanity_cost" in c):
@@ -696,7 +674,8 @@ def tab_inventory(v):
             cyber.append(text(f"{c.get('name')}" + (f" – {c['effect']}" if c.get("effect") else "")))
         else:
             cyber.append(text(str(c)))
-    ch.append({"type": "list", "items": cyber or [text(t("no_cyberware"))]})
+    if cyber or ess:
+        ch += [text(t("cyberware") + ess, "title"), {"type": "list", "items": cyber or [text(t("no_cyberware"))]}]
     if isinstance(v["armor"], dict):
         rows = [[slot_label(loc), a.get("name", "?"), f"{a.get('sp', 0)}/{a.get('max_sp', a.get('sp', 0))}"]
                 for loc, a in v["armor"].items() if isinstance(a, dict)]
@@ -711,93 +690,67 @@ def tab_inventory(v):
     return ch
 
 
+CLOSED = {"completed": "✅", "done": "✅", "erledigt": "✅", "failed": "❌"}
+
+
 def tab_quests(v):
-    ch = []
-    n_max, chars = limits(v)
-    quests = v["quests"]
-    if len(quests) > n_max:  # open jobs first, then the newest finished ones
-        closed = ("completed", "done", "erledigt", "failed")
-        quests = sorted(reversed(quests), key=lambda q: str(q.get("status", "")).lower() in closed)
-    quests, more = few(v, quests)
-    for q in quests:
-        status = str(q.get("status", "")).lower()
-        sev = "success" if status in ("completed", "done", "erledigt") else "warning" if status == "failed" else "info"
-        ch.append(alert(clip(q.get("notes") or q.get("desc") or q.get("target") or "", chars),
-                        clip(q.get("title") or q.get("name") or t("quest"), chars), sev))
-    ch += more
-    if not v["quests"]:
-        ch.append(text(t("no_quests"), "body"))
+    title = lambda q: note(v, q.get("title") or q.get("name") or t("quest"))  # noqa: E731
+    mark = lambda q: CLOSED.get(str(q.get("status", "")).lower())  # noqa: E731
+    ch = [alert(note(v, q.get("notes") or q.get("desc") or q.get("target") or ""), title(q))
+          for q in few(v, (q for q in v["quests"] if not mark(q)))] or [text(t("no_quests"))]
+    for job in few(v, v["jobs"]):
+        job = job if isinstance(job, dict) else {"title": job}
+        name = str(job.get("title", t("quest")))
+        ch.append({"type": "card", "children": [text(name, bold=True), text(note(v, job.get("notes", "")), "caption"),
+                                                act_button(t("accept"), "tonal", arg(f'{t("accept")}: {name}'))]})
+    closed = [q for q in v["quests"] if mark(q)]
+    if closed and v["alone"]:
+        ch.append(text(" · ".join(f"{mark(q)} {title(q)}" for q in few(v, closed)[::-1]), "caption"))
+    elif closed:
+        marks = [mark(q) for q in closed]
+        ch.append(text(" · ".join(f"{m} {marks.count(m)}" for m in dict.fromkeys(marks)), "caption"))
+        v["more"] = t("show_all")
     if v["contacts"]:
-        ch.append(text(t("contacts"), "title"))
-        people, more = few(v, v["contacts"].items(), newest=True)
-        ch.append({"type": "list", "items": [text(clip(f"{k}: {fmt(x)}", chars)) for k, x in people]})
-        ch += more
-    for job in few(v, v["jobs"])[0]:
-        title = job.get("title", t("quest")) if isinstance(job, dict) else str(job)
-        ch.append({"type": "card", "children": [
-            text(title, "body", bold=True),
-            text(job.get("notes", "") if isinstance(job, dict) else "", "caption"),
-            button(t("accept"), "accept_job", "tonal", data={"job": title}, act=f'{t("accept")}: {title}')]})
-    fac = " • ".join(f"{k.replace('_', ' ')} ({signed(x)})" for k, x in v["factions"].items())
-    info = [t("danger", v=f"{v['danger']}/5") if v["danger"] is not None and "/" not in str(v["danger"])
-            else t("danger", v=v["danger"]) if v["danger"] else None,
-            t("factions", v=fac) if fac else None]
-    if any(info):
-        ch.append(text(" • ".join(x for x in info if x), "caption", color="secondary"))
-    return ch
+        ch += [text(t("contacts"), "title"), bullets(note(v, f"{k}: {fmt(x)}") for k, x in few(v, v["contacts"].items()))]
+    factions = " · ".join(f"{k.replace('_', ' ')} {signed(x)}" for k, x in v["factions"].items() if _num(x, 1))
+    info = [t("danger", v=v["danger"] if "/" in str(v["danger"]) else f"{v['danger']}/5") if v["danger"] is not None else None,
+            t("factions", v=factions) if factions else None]
+    return ch + [text(x, "caption", color="secondary") for x in info if x]
 
 
 def tab_map(v):
     st = v["state"]
     cost = 1 if v["vehicles"] else 2
-    ch = [text(t("location", v=v["location"] or "?"), "title")]
-    if v["location_notes"]:
-        ch.append(text(v["location_notes"], "body"))
-    if mapview.has_map(st):
-        nodes, edges, here = mapview.map_data(st)
-        if webui_running():
-            ch.append({"type": "image", "url": f"{rpgpaths.WEBUI_URL}map.svg?v={mapview.version(st)}",
-                       "alt": t("map_alt"), "height": 300, "aspectRatio": mapview.W / mapview.H})
-        else:
-            cells, _ = mapview.grid(st)
+    info = text(t("travel_info", mode=t("by_vehicle") if cost == 1 else t("on_foot"), cost=cost), "caption")
+    ch = [text(note(v, fmt(v["location_notes"])))] if v["location_notes"] else []
+    if not mapview.has_map(st):  # worlds without a map: the sectors found so far, or any name
+        sectors = [(str(s),) * 3 for s in few(v, v["sectors"]) if s != v["location"]]
+        return ch + [info] + choices(v, "travel_to", sectors, t("travel"), "act --travel") + ([] if sectors else [
+            {"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")},
+            button(t("travel"), "tonal", {"run": ENGINE + 'act --travel "<travel_to>"', "gm": STORY + ", fill in <travel_to>"},
+                   ["travel_to"])])
+    nodes, _, here = mapview.map_data(st)
+    if webui_running():
+        ch.append({"type": "image", "url": f"{rpgpaths.WEBUI_URL}map.svg?v={mapview.version(st)}",
+                   "height": 300, "aspectRatio": round(mapview.W / mapview.H, 2)})
+    else:  # no picture: the places as a list, the emoji map on demand (as long as ten buttons)
+        cells, legend = mapview.grid(st)
+        if v["alone"]:
             ch.append({"type": "table", "headers": [chr(65 + i) for i in range(mapview.GRID_COLS)], "rows": cells})
-        _, legend = mapview.grid(st)
-        places, more = few(v, legend)
-        ch.append({"type": "list", "items": [text(x) for x in places]})
-        ch += more
-        by_id = {n["id"]: n for n in nodes}
-        here, between = mapview.position(st)
-        starts = list(between) if between else [here]
-        targets = []
-        for n in nodes:
-            if not n.get("discovered") or n["id"] == here:
-                continue
-            path = mapview.route(st, starts, n["id"])
-            if path:
-                legs = len(path) - 1
-                targets.append((legs * cost + (max(1, cost // 2) if between else 0), legs, n))
-        targets.sort(key=lambda t: (t[0], t[2]["name"]))
-        mode = t("by_vehicle") if cost == 1 else t("on_foot")
-        ch.append(text(t("travel_info", mode=mode, cost=cost), "caption"))
-        if targets and v["level"] >= PICK_REST:
-            ch += picker("travel_to", [n["name"] for _, _, n in targets], t("travel"), "travel", "travel")
-        elif targets:
-            ch.append({"type": "column", "children": [
-                button(t("travel_button", name=n["name"], ticks=ticks) + (t("travel_legs", legs=legs) if legs > 1 else ""),
-                       "travel", "outlined", data={"to": n["id"]}, run=f'travel {arg(n["id"])}',
-                       act=f'{t("travel")}: {n["name"]}')
-                for ticks, legs, n in targets]})
-        else:
-            ch.append(text(t("no_route"), "caption", color="secondary"))
-        return ch
-    ch.append(text(t("travel_cost", cost=cost, mode=t("by_vehicle") if cost == 1 else t("on_foot")), "caption"))
-    if v["sectors"]:
-        ch.append({"type": "column", "children": [
-            button(s, "travel", "filled" if s == v["location"] else "outlined", data={"to": s}, enabled=s != v["location"])
-            for s in v["sectors"]]})
-    ch.append({"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")})
-    ch.append(button(t("travel"), "travel", "tonal", collect=["travel_to"], act=""))
-    return ch
+        ch.append(bullets(few(v, legend[::-1])[::-1]))  # the first ones: where the player is, then what is known
+        v["more"] = v["more"] or t("show_all")
+    between = mapview.position(st)[1]
+    short = [str(n["name"]).split(" – ")[0] for n in nodes]
+    targets = []
+    for n in nodes:
+        path = mapview.route(st, list(between) if between else [here], n["id"]) if n.get("discovered") and n["id"] != here else None
+        if path:
+            legs = len(path) - 1
+            ticks = legs * cost + (max(1, cost // 2) if between else 0)
+            name = str(n["name"]).split(" – ")[0]  # as on the map, unless two places share it
+            targets.append((ticks, t("travel_button", name=name if short.count(name) == 1 else n["name"], ticks=ticks), n["id"]))
+    ch.append(info if targets else text(t("no_route"), "caption"))
+    return ch + choices(v, "travel_to", [(label, nid, label) for _, label, nid in sorted(targets)], t("travel"), "act --travel")
 
 
 def area_key(tab):
@@ -806,15 +759,8 @@ def area_key(tab):
     return key if key in TAB_KEYS else "action"
 
 
-def nav_row(area):
-    """The other areas; from a menu first the way back to the story (shown again, not voiced again)."""
-    row = [] if area == "action" else [button(t("back_to_scene"), "open_area", "filled", area="action")]
-    return {"type": "row", "children": row + [button(t("tab_" + k), "open_area", "text", area=k)
-                                              for k in TAB_KEYS[1:] if k != area]}
-
-
-def tab_audio():
-    """⚙️ Settings: WebUI status + open/start buttons. All settings live in the WebUI."""
+def tab_settings(v):
+    """⚙️ On demand only: pause, WebUI, language. All other settings live in the WebUI."""
     sett = rpgpaths.load_json(rpgpaths.SETTINGS_PATH, {}) or {}
     running = webui_running()
     lang = i18n.current() or i18n.DEFAULT
@@ -829,18 +775,17 @@ def tab_audio():
         {"type": "row", "children": [
             {"type": "button", "label": t("open_webui"), "variant": "filled",
              "action": {"type": "open_url", "url": rpgpaths.WEBUI_URL}},
-            button(t("start_webui"), "start_webui", "outlined", enabled=not running,
-                   run="bash /root/rpg/start_webui.sh", area="settings"),
-            button(t("restart_webui"), "restart_webui", "outlined", enabled=running,
-                   run="bash /root/rpg/start_webui.sh restart", area="settings"),
-            button(t("stop_webui"), "stop_webui", "text", enabled=running,
-                   run="bash /root/rpg/start_webui.sh stop", area="settings"),
+            menu_button(t("start_webui"), "settings", "bash /root/rpg/start_webui.sh", enabled=not running),
+            menu_button(t("restart_webui"), "settings", "bash /root/rpg/start_webui.sh restart", enabled=running),
+            menu_button(t("stop_webui"), "settings", "bash /root/rpg/start_webui.sh stop", "text", enabled=running),
         ]},
         text(t("webui_hint"), "caption"),
         {"type": "divider"},
+        menu_button(t("resume") if v["paused"] else t("pause"), "settings", ENGINE + "toggle"),
+        {"type": "divider"},
         text(t("language_line", name=i18n.name(lang)), "body"),
         text(t("change_language"), "caption"),
-        {"type": "row", "children": [button(n, "set_language", "outlined", data={"lang": c}, run=f"language {c}")
+        {"type": "row", "children": [button(n, "outlined", {"run": f"{ENGINE}language {c}", "gm": MENU})
                                      for c, n in i18n.available().items() if c != lang]},
     ]
 
@@ -863,7 +808,7 @@ def scene_warning(narration):
     return msg and ("stale" if msg.startswith("same scene text") else "missing")
 
 
-def write_latest_scene(narration, v, actions=(), focus=""):
+def write_latest_scene(narration, v, actions=(), focus="", did=()):
     tagged = scene_tags.normalize_scene(narration)
     if not tagged:
         return None
@@ -873,6 +818,7 @@ def write_latest_scene(narration, v, actions=(), focus=""):
         "tick": v["tick"], "location": v["location"],
         "speakers": scene_tags.speakers(tagged), "text": tagged,
         "actions": list(actions), "focus": focus,  # to show the scene again after a menu
+        "did": list(did),  # what its DO line changed: a repeated turn.py must not do it twice
     }
     os.makedirs(rpgpaths.SAVE_DIR, exist_ok=True)
     rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, scene)
@@ -886,41 +832,55 @@ def write_latest_scene(narration, v, actions=(), focus=""):
 MAX_EVENTS = 5
 
 
-def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None, level=0):
-    """Status, alerts, ONE area, buttons for the others."""
-    v = view(st)
-    v["level"] = level
-    area = area_key(tab)
-    content = {"action": lambda: tab_action(v, scene, actions or [], narration, image, urls),
-               "character": lambda: tab_character(v, urls), "inventory": lambda: tab_inventory(v),
-               "quests": lambda: tab_quests(v), "map": lambda: tab_map(v), "settings": tab_audio}[area]()
+def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None,
+              size=SIZES[0], alone=False):
+    """Status and alerts, below them all tabs (or `alone`: one area with the way back to the story)."""
+    v, area = view(st), area_key(tab)
+    v["alone"], (v["most"], v["chars"]) = alone, size
+    build = {"action": lambda v: tab_action(v, scene, actions or [], narration, image, urls),
+             "character": lambda v: tab_character(v, urls), "inventory": tab_inventory, "quests": tab_quests,
+             "map": tab_map, "settings": tab_settings}
+
+    def content(name):
+        v["more"] = None
+        try:
+            ch = build[name](v)
+        except Exception as e:  # an odd value in the save may cost the player one tab, never the turn
+            if name == "action":
+                raise
+            return [alert(t("tab_error", err=f"{type(e).__name__}: {e}"), severity="warning")]
+        if v["more"] and not alone:
+            ch.append(menu_button(v["more"], name + " --all", variant="text"))
+        return ch
+
     root = [status_card(v)]
-    events = v["pending_events"]  # days without playing can pile up dozens; `engine.py status` hands over all
+    events = v["pending_events"]  # days without playing can pile up dozens; `engine.py act` hands over all
     if len(events) > MAX_EVENTS:
         root.append(text(t("more_entries", n=len(events) - MAX_EVENTS), "caption", color="secondary"))
-    for ev in events[-MAX_EVENTS:]:
-        root.append(alert(clip(fmt(ev), 300), t("bg_event"), "warning"))
-    root.extend({**a, "message": clip(a.get("message", ""), 500)} for a in alerts)
-    if area != "action":
-        content.insert(0, text(t("tab_" + area), "headline"))
-    root += [{"type": "column", "children": content}, {"type": "divider"}, nav_row(area)]
+    root += [alert(clip(fmt(ev), 300), t("bg_event"), "warning") for ev in events[-MAX_EVENTS:]]
+    root += [{**a, "message": clip(a.get("message", ""), 500)} for a in alerts]
+    if alone:
+        root += [text(t("tab_" + area), "headline"), *content(area), {"type": "divider"},
+                 menu_button(t("back_to_scene"), "action", variant="filled")]
+    else:
+        tabs = {"type": "tabs", "tabs": [{"label": t("tab_" + k), "children": content(k)} for k in LOCAL_TABS]}
+        if area != "action":
+            tabs["selectedIndex"] = LOCAL_TABS.index(area)
+        root += [tabs, menu_button(t("tab_settings"), "settings", variant="text")]
     return {"type": "column", "children": root}
 
 
-def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None):
+def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None, alone=False):
     """The fullest HUD Kai can hand to the model in one piece."""
-    story = area_key(tab) == "action"
-    for level in [0] if story else range(max(LIMITS) + 1):
-        hud = build_hud(st, scene, actions, narration, alerts, tab, image, urls, level)
-        if fits(hud, MAX_HUD if story else MAX_MENU):
+    for size in SIZES_ALL if alone else SIZES:
+        hud = build_hud(st, scene, actions, narration, alerts, tab, image, urls, size, alone)
+        if fits(hud):
             return hud
-    if not story and fits(hud):
-        return hud
     keep = min(len(narration or ""), MAX_HUD)
-    while story and keep > 200:  # a very long scene: the end is missing on screen, the WebUI still voices all of it
+    while not alone and keep > 200:  # a very long scene: the end is missing on screen, the WebUI still voices all of it
         keep = keep * 4 // 5
         shown = (narration[:keep].rsplit(None, 1) or [""])[0] + " …"  # never inside a word or tag
-        hud = build_hud(st, scene, actions, shown, alerts, tab, image, urls)
+        hud = build_hud(st, scene, actions, shown, alerts, tab, image, urls, SIZES[-1])
         if fits(hud):
             print("GM NOTE: the scene was too long for one screen, its end is cut off there. Keep scenes to "
                   "2-3 short paragraphs. Still answer with this HUD.", file=sys.stderr)
@@ -953,10 +913,12 @@ def main(argv=None):
     p.add_argument("--narration-file", default="")
     p.add_argument("--alert", action="append", default=[])
     p.add_argument("--tab", default=None)
+    p.add_argument("--all", action="store_true", help="only the area named by --tab, with its complete lists")
     p.add_argument("--interactive", action="store_true", help=argparse.SUPPRESS)  # old souls: ignored
     p.add_argument("--image", default="", help="extra scene picture (short English description)")
     p.add_argument("--look", action="append", default=[], help='"Name=English appearance" (portrait, saved once)')
     p.add_argument("--place-look", default="", help="English description of the current place (backdrop, saved once)")
+    p.add_argument("--did", action="append", default=[], help=argparse.SUPPRESS)  # turn.py: changes of its DO line
     p.add_argument("--check", action="store_true")
     p.add_argument("--create", action="store_true", help="character-creation form")
     a = p.parse_args(argv)
@@ -1007,6 +969,7 @@ def main(argv=None):
 
     narration, fresh = a.narration, bool(a.narration or a.narration_file or a.scene or actions)
     area = "action" if fresh else area_key(a.tab)  # a new scene is always shown
+    alone = area not in LOCAL_TABS or a.all and area != "action"
     try:
         if a.narration_file:
             if a.narration_file == "-":
@@ -1018,8 +981,8 @@ def main(argv=None):
         # repeats or leaves out the scene, so this must never block the answer.
         problem = None if a.check or a.tab and not fresh else scene_warning(narration)
         if narration and problem != "stale":  # never re-send an old scene to the WebUI (it would be voiced again)
-            write_latest_scene(narration, view(st), actions, a.scene)
-        elif not narration and area == "action":
+            write_latest_scene(narration, view(st), actions, a.scene, a.did)
+        elif not narration and not alone:
             last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
             narration = str(last.get("text") or "")
             if not actions and isinstance(last.get("actions"), list):
@@ -1044,23 +1007,22 @@ def main(argv=None):
     if guard_findings:
         alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
     try:
-        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls)
+        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls, alone)
     except Exception as e:  # an odd save must never cost the player the HUD
         alerts.append(alert(t("hud_error", err=f"{type(e).__name__}: {e}"), t("hud"), "error"))
         hud = fallback_hud(alerts, a.scene, actions)
-    return emit(hud, a.check)
+    return emit(hud, a.check, GM_BLOCK if fresh else GM_MENU)
 
 
 def language_picker():
     """First screen of a new game: bilingual, so everyone can read it."""
     ch = [text("🌐 " + t("lang_title", "en") + " · " + t("lang_title", "de"), "headline"),
           text(t("lang_hint", "en") + "\n" + t("lang_hint", "de"), "caption"),
-          {"type": "column", "children": [button(n, "set_language", "filled" if c == "en" else "tonal", data={"lang": c},
-                                                 run=f"language {c}")
+          {"type": "column", "children": [button(n, "filled" if c == "en" else "tonal", {"run": f"{ENGINE}language {c}", "gm": MENU})
                                           for c, n in i18n.available().items()]},
           {"type": "divider"},
           {"type": "text_input", "id": "lang_other", "label": t("lang_other", "en")},
-          button(t("lang_other_button", "en"), "set_language", "outlined", collect=["lang_other"])]
+          button(t("lang_other_button", "en"), "outlined", {"action": "set_language", "gm": FORM_LANGUAGE}, ["lang_other"])]
     return {"type": "column", "children": ch}
 
 
@@ -1102,7 +1064,7 @@ def creation_form():
         {"type": "text_input", "id": "cc_look", "label": t("f_look"), "placeholder": t("f_look_hint"),
          "value": val.get("cc_look", ""), "multiline": True},
     ]})
-    ch.append(button(t("create"), "create_character", "filled", collect=ids))
+    ch.append(button(t("create"), "filled", {"action": "create_character", "gm": FORM_CHARACTER}, ids))
     return {"type": "column", "children": ch}
 
 
@@ -1111,22 +1073,17 @@ def fallback_hud(alerts, scene="", actions=None):
     ch = list(alerts)
     if scene:
         ch.append(text(scene, "body"))
-    btns = [button(x.get("label", "?"), x.get("event", "action"), "filled", data={"choice": x.get("label", "?")})
-            for x in (actions or []) if isinstance(x, dict)]
-    if btns:
-        ch.append({"type": "column", "children": btns})
-    ch.append({"type": "text_input", "id": "free_action", "label": t("free_action")})
-    ch.append(button(t("do_it"), "free_action", "filled", collect=["free_action"], act=""))
+    ch += [act_button(str(x.get("label") or "?")) for x in actions or [] if isinstance(x, dict)]
+    ch += [{"type": "text_input", "id": "free_action", "label": t("free_action")},
+           act_button(t("do_it"), "filled", "", ["free_action"])]
     return {"type": "column", "children": ch}
 
 
-def emit(hud, check_only=False):
+def emit(hud, check_only=False, gm=GM_BLOCK):
     if check_only:
         print(f"OK: {utf16(dump(hud))} characters, WebUI {'online' if webui_running() else 'offline'}")
         return 0
-    print("```kai-ui")
-    print(dump(hud))
-    print("```")
+    print(f"{gm}\n```kai-ui\n{dump(hud)}\n```")
     return 0
 
 

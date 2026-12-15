@@ -1,6 +1,7 @@
 """Neon Ash Lite rules engine. The GM never edits state.json by hand: every change is a command.
 
     python3 /root/rpg/engine.py act "<what the player does>"   # ALWAYS first in a turn: where things stand + next steps
+    python3 /root/rpg/engine.py act --use "<item>" | act --travel "<place>"   # the same, does it as well
     python3 /root/rpg/engine.py status                         # where, health, money, gear, quests, contacts, events
     python3 /root/rpg/engine.py check <skill|attribute> [DV] [mod]  # 2d6 + attribute + skill + gear
     python3 /root/rpg/engine.py attack [weapon] [DV]          # player attacks: check + weapon damage
@@ -15,6 +16,7 @@
     python3 /root/rpg/engine.py equip "<name>"                # weapon or armor
     python3 /root/rpg/engine.py quest add "<title>" ["notes"] | done|fail "<title>" | note "<title>" "<notes>"
     python3 /root/rpg/engine.py contact "<name>" "<who they are / what they want>"
+    python3 /root/rpg/engine.py condition add|remove "<wound or trouble>"
     python3 /root/rpg/engine.py xp <n> | upgrade "<skill>"
     python3 /root/rpg/engine.py travel "<place>" [--foot]     # ONLY on the player's own wish
     python3 /root/rpg/engine.py discover "<place>" | pause | unpause | toggle | roll <dice>
@@ -22,9 +24,12 @@
     python3 /root/rpg/engine.py init | newgame | language <name>
     python3 /root/rpg/engine.py create <<'EOF'                # the whole answer of the character form
 
+Changes that belong to a scene go into the DO: line of turn.py (same commands, no extra call).
 Output is English (for the GM). Text the player sees (items, quests, travel events) uses the game language.
 """
+import contextlib
 import datetime
+import io
 import os
 import random
 import re
@@ -69,8 +74,20 @@ def load_checked():
     return state
 
 
+saves = 0  # how often this run wrote the save: a refused change ("NOT ENOUGH CREDITS") never gets that far
+
+
 def save_state(state):
+    global saves
+    saves += 1
     rpgpaths.save_json(STATE_PATH, state)
+
+
+def booked(args):
+    """Run a command -> did it change the save? Only then it counts as done and must not be repeated."""
+    before = saves
+    _main(args)
+    return saves > before
 
 
 def _int(v, default=0):
@@ -112,6 +129,10 @@ def loc(texts, lang=None):
 # --------------------------------------------------------------------------
 class BadDice(ValueError):
     """Not a dice expression: the command must refuse instead of rolling something else."""
+
+
+class Incomplete(ValueError):
+    """Unknown command, or one without the words it needs."""
 
 
 def parse_dice(spec):
@@ -377,7 +398,8 @@ def item(args):
     if not pos:
         print("Item name missing.")
         return
-    name, qty = pos[0], max(1, _int(pos[1], 1)) if len(pos) > 1 else 1
+    qty = max(1, int(pos.pop())) if len(pos) > 1 and pos[-1].isdigit() else 1
+    name = " ".join(pos)  # a name of several words may come without quotes
     inv = p.setdefault("inventory", [])
     it = _find_item(p, name)
     if op == "add":
@@ -477,7 +499,9 @@ def quest(args):
     if len(args) < 2:
         print('quest add "<title>" ["notes"] | done|fail "<title>" | note "<title>" "<notes>"')
         return
-    op, title = args[0], args[1]
+    op, title, notes = args[0], args[1], args[2] if len(args) > 2 else ""
+    if len(args) > 3:  # a title of several words without quotes
+        title, notes = " ".join(args[1:]), ""
     qs = state.setdefault("quests", [])
     found = next((q for q in qs if isinstance(q, dict) and str(q.get("title", "")).lower() == title.lower()), None)
     if not found and op != "add":  # unique part of the title is enough
@@ -487,7 +511,7 @@ def quest(args):
         if found:
             print(f"Quest already exists: {found['title']}")
             return
-        qs.append({"title": title, "notes": args[2] if len(args) > 2 else "", "status": "active"})
+        qs.append({"title": title, "notes": notes, "status": "active"})
         msg = f"QUEST ADDED: {title}"
     elif not found:
         print(f"No quest '{title}'. Active: " + ", ".join(q.get("title", "?") for q in qs if isinstance(q, dict)))
@@ -497,7 +521,7 @@ def quest(args):
         msg = f"QUEST {found['status'].upper()}: {found['title']}" + (
             ". Reward XP with engine.py xp 1 (2 for a big one)." if op == "done" else "")
     elif op == "note":
-        found["notes"] = args[2] if len(args) > 2 else ""
+        found["notes"] = notes
         msg = f"QUEST NOTE: {found['title']}"
     else:
         print(f"Unknown quest operation '{op}'.")
@@ -512,6 +536,23 @@ def contact(name, note):
     state.setdefault("contacts", {})[name] = note
     save_state(state)
     print(f"CONTACT: {name} – {note}")
+
+
+def condition(args):
+    """Wounds and trouble that last ('broken arm', 'marked by Kurogane'). The HUD shows them in every tab."""
+    state, p = _need_char()
+    op, what = (args[0], " ".join(args[1:])) if args[0] in ("add", "remove") else ("add", " ".join(args))
+    conds = p.setdefault("conditions", [])
+    hits = [c for c in conds if what.lower() == str(c).lower()] or [c for c in conds if what and what.lower() in str(c).lower()]
+    if op == "add" and what and not hits:
+        conds.append(what)
+    elif op == "remove" and hits:
+        conds.remove(hits[0])
+    else:
+        print(f"CONDITION unchanged. Now: {', '.join(map(str, conds)) or 'none'}")
+        return
+    save_state(state)
+    print(f"CONDITION {op.upper()}: {what}. Now: {', '.join(map(str, conds)) or 'none'}")
 
 
 def xp(amount):
@@ -545,31 +586,44 @@ def upgrade(name):
     print(f"UPGRADE {sid} {cur} → {cur + 1} (-{cost} XP, {p['xp']} left)")
 
 
-def status():
-    """Everything the GM needs for the next scene in a few lines; hands over waiting events once."""
+def status(most=None):
+    """Everything the GM needs for the next scene in a few lines; hands over waiting events once.
+    most = only the newest entries per list and no endless ones: `act` prints this in every turn, and Kai cuts
+    an output at 15000 characters."""
     state = _need_state()
     if not rpgpaths.has_character(state):
         print("NO CHARACTER YET, no game is running. Run: python3 /root/rpg/hud.py --create and answer ONLY with its block.")
         return
+
+    def short(entry, n=250):
+        return entry if not most or len(entry) <= n else entry[:n - 1] + "…"
+
+    def newest(entries, sep):
+        entries = list(entries)
+        left = len(entries) - most if most else 0
+        return (sep.join(map(short, entries[-most:] if most else entries)) or "–") + (
+            f" (+{left} older: engine.py status)" if left > 0 else "")
+
     p = state.get("player") or {}
     where = (state.get("location") or {}).get("name") if isinstance(state.get("location"), dict) else state.get("location")
-    inv = ", ".join(f"{i.get('name')}" + (f" x{i['qty']}" if i.get("qty", 1) != 1 else "")
-                    for i in p.get("inventory") or [] if isinstance(i, dict)) or "–"
-    quests = "; ".join(f"{q.get('title')} ({q.get('notes', '')})" for q in state.get("quests") or []
-                       if isinstance(q, dict) and q.get("status") == "active") or "–"
-    contacts = "; ".join(f"{k}: {v}" for k, v in (state.get("contacts") or {}).items()) or "–"
+    inv = newest((f"{i.get('name')}" + (f" x{i['qty']}" if i.get("qty", 1) != 1 else "")
+                  for i in p.get("inventory") or [] if isinstance(i, dict)), ", ")
+    quests = newest((f"{q.get('title')} ({q.get('notes', '')})" for q in state.get("quests") or []
+                     if isinstance(q, dict) and q.get("status") == "active"), "; ")
+    contacts = newest((f"{k}: {v}" for k, v in (state.get("contacts") or {}).items()), "; ")
     print(f"{p.get('name')} ({p.get('role')}) at {where}, {state.get('world_time') or 'tick ' + str(state.get('world_tick', 0))}. "
           f"HP {p.get('hp')}/{p.get('max_hp')}, armor {p.get('armor', 0)}, {p.get('credits', 0)} Cr, "
           f"luck {(p.get('luck') or {}).get('cur', 0)}, XP {p.get('xp', 0)}"
-          + (f", conditions: {', '.join(p['conditions'])}" if p.get("conditions") else "") + ".")
+          + (f", conditions: {short(', '.join(map(str, p['conditions'])))}" if p.get("conditions") else "") + ".")
     print(f"Gear: {inv}. Active quests: {quests}. Contacts: {contacts}.")
     events = state.get("pending_events") or []
     if events:
-        print("WAITING EVENTS (weave them into this scene; they are now cleared): " + " | ".join(map(str, events)))
+        print("WAITING EVENTS (weave them into this scene; they are now cleared): "
+              + " | ".join(short(str(e), 200) for e in events[-MAX_WAITING:]))
         state["pending_events"] = []
         save_state(state)
     if state.get("paused"):
-        print("Game is PAUSED (toggle_pause button or engine.py unpause).")
+        print("Game is PAUSED (engine.py unpause; a new action of the player ends it as well).")
 
 
 def heartbeat():
@@ -606,33 +660,141 @@ def add_event(text):
 
 def next_steps():
     return f"""NOW, in this order:
-1. Risky? python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>. Damage, money, items, quests, contacts: the engine.py command for it.
+1. Risky? python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>, a fight: engine.py attack. Not risky: go to 2.
 2. Write the next scene INTO this command and run it. Only this shows, saves and voices the scene:
 python3 /root/rpg/turn.py <<'EOF'
 [Narrator]: <what happens, 2-3 short paragraphs in {i18n.name(i18n.current())}>
 [<Name>|<m or f>|<tone>]: "<spoken line>"
-ACTIONS: <option> | <option> | <option>
+ACTIONS: <option, 2-6 words> | <option> | <option>
+DO: <what this scene changes>
 LOG: <one sentence>
 EOF
+DO = engine commands separated by |, e.g. damage 1d6 | credits -50 | item add "Keycard" | quest add "<title>" "<goal>" | quest done "<title>" | contact "<name>" "<who, what they want>" | condition add "<wound or trouble>" | xp 1
+Only DO is remembered: a wound, money, an item, a job or a new person that stands only in the text is lost. Nothing changed: leave DO out.
 3. Answer ONLY with the kai-ui block turn.py prints. Never write a kai-ui block yourself."""
 
 
-def act(text):
+def last_log(n):
+    """The newest entries of the story log."""
+    try:
+        with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
+            return [ln.strip() for ln in f if ln.startswith("- ")][-n:]
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def recap():
+    """The story so far, from the files: the GM may sit in a new chat or have lost the beginning of this one."""
+    lines = [ln[:200] for ln in last_log(6)]
+    scene = str((rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH) or {}).get("text") or "").replace("\n\n", "\n")
+    if lines or scene:
+        print("STORY SO FAR (already told, go on from here):")
+        end = "… " + scene[-500:].split(" ", 1)[-1] if len(scene) > 500 else scene
+        print("\n".join(lines + ([f"Last scene: {end}"] if scene else [])))
+
+
+PLACEHOLDER = re.compile(r"<[^<>]+>")
+
+
+def act(args):
     """First command of every story turn. The action buttons carry it ready to run: a model runs an exact command
     far more reliably than it follows a reminder, and the steps it prints are the newest thing it reads."""
     state = _need_state()
-    if rpgpaths.has_character(state):
-        text, now = text.strip(), time.time()
-        last = rpgpaths.load_json(rpgpaths.OPEN_TURN_PATH) or {}
-        again = last.get("action") == text and now - _int(last.get("at")) < 180  # the same call repeated
-        if last and not again:
-            print(f"MISSED TURN: after the last action ({last.get('action') or 'typed by the player'}) no new scene went "
-                  "through turn.py: nothing of it was saved or voiced. Put what happened there into the LOG line as well.")
-        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, {"action": text, "at": int(now)})
-        print(f"PLAYER ACTION: {text or 'what the player just wrote'}")
-    status()
-    if rpgpaths.has_character(state):
-        print(next_steps())
+    if not rpgpaths.has_character(state):
+        return status()
+    how = args[0] if args and args[0] in ("--use", "--travel") else None
+    what = " ".join(args[1:] if how else args).strip()
+    if how and (not what or PLACEHOLDER.fullmatch(what)):
+        return print(f"NOT DONE: put what the player chose (it stands in their message) after act {how} and run it again.")
+    text = {"--use": f"use {what}", "--travel": f"travel to {(find_node(state, what) or {}).get('name', what)}"}.get(
+        how, "" if PLACEHOLDER.fullmatch(what) else what)
+    now, last = time.time(), rpgpaths.load_json(rpgpaths.OPEN_TURN_PATH) or {}
+    again = last.get("action") == text and now - _int(last.get("at")) < 180  # the same call repeated
+    if last and not again:
+        print(f"MISSED TURN: after the last action ({last.get('action') or 'typed by the player'}) no new scene went "
+              "through turn.py: nothing of it was saved or voiced. Put what happened there into DO and LOG as well.")
+    if not again:
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, {"action": text, "at": int(now), "did": []})
+    print(f"PLAYER ACTION: {text or 'what the player just wrote'}")
+    if state.get("paused"):  # whoever acts wants to play: "PAUSED" next to "write the scene" would contradict itself
+        state["paused"] = False
+        save_state(state)
+        print("The game was paused and is running again.")
+    if how and again:
+        print("Already done by the same command a moment ago.")
+    elif how:
+        print("Result, already in the save (leave it out of DO):")
+        if how == "--use":
+            if booked(["item", "use", what]):
+                remember_done(["item", "use", what])
+        else:
+            travel(what)
+    recap()
+    status(most=12)
+    print(next_steps())
+
+
+def remember_done(args):
+    """A change made by a command of its own: the DO line of the same turn must not book it a second time."""
+    key = " ".join(args).lower()
+    turn, last = (rpgpaths.load_json(f) for f in (rpgpaths.OPEN_TURN_PATH, rpgpaths.LATEST_SCENE_PATH))
+    if isinstance(turn, dict):
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, turn | {"did": (turn.get("did") or []) + [key]})
+    elif isinstance(last, dict):  # added to the last scene, or the GM skipped `act`: then the next scene ("late")
+        rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, last | {k: (last.get(k) or []) + [key] for k in ("did", "late")})
+
+
+DO_COMMANDS = ("damage", "heal", "credits", "item", "equip", "quest", "contact", "condition", "xp", "luck", "discover")
+
+
+def parse_do(line):
+    """'damage 1d6 | quest add "Find V" "before dawn"' -> [["damage", "1d6"], ["quest", "add", "Find V", "before dawn"]].
+    Quotes of every style hold a text together, an apostrophe inside a word does not open one."""
+    line = re.sub(r"[“”„‟«»]", '"', line)
+    parts = re.split(r'[|;](?=(?:[^"]*"[^"]*")*[^"]*$)', line) if line.count('"') % 2 == 0 else line.split("|")
+    out = []
+    for part in parts:
+        part = part.strip().strip("`").strip()
+        words = [a or b or c for a, b, c in
+                 re.findall(r"""\"([^"]*)\"|(?<!\S)'([^']*)'(?!\S)|([^\s"]+)""", part + '"' * (part.count('"') % 2))]
+        while words and (words[0] == "python3" or words[0].endswith("engine.py")):
+            words.pop(0)
+        if words and not PLACEHOLDER.fullmatch(part) and words[0].lower() not in ("none", "nothing", "nichts", "-", "–"):
+            out.append([words[0].lower().rstrip(":")] + words[1:])
+    return out
+
+
+def do(lines, done=()):
+    """The DO lines of a scene -> (everything booked in this turn, what to tell the player if money was missing).
+    done = booked by an earlier call: each of those covers one equal entry here, so a repeated call books nothing
+    twice, but two hits in one line count twice. A change that fails is reported and never stops the turn."""
+    did, covered, unpaid = list(done), list(done), ""
+    # money first: the GM writes "item add … | credits -800" before anyone has looked into the purse
+    for args in sorted((a for line in lines for a in parse_do(line)), key=lambda a: a[0] != "credits"):
+        m = re.match(r"([+−-])(\d+)", args[1]) if args[0] == "hp" and args[1:] else None
+        if m:  # models like to write "hp -3"
+            args = ["heal", m.group(2)] if m.group(1) == "+" else ["damage", m.group(2), "--ap"]
+        key = " ".join(args).lower()
+        if args[0] not in DO_COMMANDS:
+            print(f"DO skipped '{' '.join(args)}'. Possible: {', '.join(DO_COMMANDS)}.")
+        elif key in covered:
+            covered.remove(key)
+            print(f"DO skipped '{key}': already done in this turn.")
+        elif unpaid and args[:2] == ["item", "add"]:
+            print(f"DO skipped '{key}': not paid, so not handed over. The HUD tells the player.")
+        else:
+            out, ok = io.StringIO(), False
+            try:
+                with contextlib.redirect_stdout(out):
+                    ok = booked(args)
+                print(out.getvalue().strip()[:200])  # short: the HUD follows, and Kai cuts an output that is too long
+            except (Exception, SystemExit) as e:
+                print(f"DO failed '{key}': {e}")
+            if ok:
+                did.append(key)
+            elif args[0] == "credits" and _int(" ".join(args[1:]), 0) < 0:
+                unpaid = i18n.t("unpaid", have=_int(_need_char()[1].get("credits")))
+    return did, unpaid
 
 
 def log(text):
@@ -653,13 +815,17 @@ def set_pause(mode):
 # Map (fog of war) and travel
 # --------------------------------------------------------------------------
 def find_node(state, ref):
-    nodes = (state.get("map") or {}).get("nodes") or []
-    ref_l = ref.strip().lower()
-    for n in nodes:
-        if ref_l in (str(n.get("id", "")).lower(), str(n.get("name", "")).lower()):
+    """A place by id, name, a part of the name only it has, or an entry of the travel menu ("Kiosk 24/7 · 2 ticks")."""
+    ref = ref.strip().lower()
+    nodes = [(n, str(n.get("name") or "").lower()) for n in (state.get("map") or {}).get("nodes") or []]
+    for n, name in nodes:
+        if ref in (str(n.get("id", "")).lower(), name):
             return n
-    hits = [n for n in nodes if ref_l in str(n.get("name", "")).lower()]
-    return hits[0] if len(hits) == 1 else None
+    for hits in ([n for n, name in nodes if ref in name], [n for n, name in nodes if name and name in ref],
+                 [n for n, name in nodes if name and re.match(re.escape(name.split(" – ")[0]) + r"(?!\w)", ref)]):
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
 
 
 def discover(ref):
@@ -814,8 +980,7 @@ def show_form():
     """Print the next setup screen (language picker or character form) right away, so there is
     no extra step the GM could skip or replace with a form of its own."""
     import hud
-    print("GM: answer ONLY with this kai-ui block, unchanged. Never ask for the character in your own words:")
-    hud.emit(hud.creation_form())
+    hud.emit(hud.creation_form(), gm=hud.GM_BLOCK[:-1] + ". Never ask for the character in your own words:")
 
 
 def parse_form(raw):
@@ -1011,7 +1176,6 @@ def set_language(raw):
         show_form()
         return
     import hud
-    print("GM: answer ONLY with this kai-ui block, unchanged:")
     hud.main(["--tab", "settings"])
 
 
@@ -1077,16 +1241,24 @@ def init(args):
 
 
 # --------------------------------------------------------------------------
-TURN_COMMANDS = ("check", "attack", "damage", "heal", "luck", "credits", "item", "quest", "contact", "xp", "travel")
+TURN_COMMANDS = ("check", "attack", "travel") + DO_COMMANDS
 
 
 def main(args):
+    holder = next((a for a in args[1:] if PLACEHOLDER.fullmatch(a)), None)
+    if holder and args[0].lower() != "act":
+        print(f"NOT DONE: {holder} is a placeholder. Put in the real text and run it again.")
+        return 2
     try:
-        _main(args)
+        if booked(args) and args[0].lower() in DO_COMMANDS:
+            remember_done(args)
+    except Incomplete:
+        return print(__doc__)
     except BadDice as e:
         print(f"INVALID DICE: {e}")
     if args and args[0].lower() in TURN_COMMANDS and os.path.exists(rpgpaths.OPEN_TURN_PATH):
         print("NEXT: the scene through turn.py (heredoc), then answer ONLY with its kai-ui block.")
+    return 0
 
 
 def _main(args):
@@ -1126,6 +1298,8 @@ def _main(args):
         quest(a)
     elif cmd == "contact" and len(a) >= 2:
         contact(a[0], " ".join(a[1:]))
+    elif cmd == "condition" and a:
+        condition(a)
     elif cmd == "xp" and a:
         xp(a[0])
     elif cmd == "upgrade" and a:
@@ -1133,7 +1307,7 @@ def _main(args):
     elif cmd == "status":
         status()
     elif cmd == "act":
-        act(" ".join(a))
+        act(a)
     elif cmd == "heartbeat":
         heartbeat()
     elif cmd == "event" and " ".join(a).strip():
@@ -1150,8 +1324,8 @@ def _main(args):
     elif cmd == "travel" and a:
         travel(" ".join(x for x in a if x != "--foot"), on_foot="--foot" in a)
     else:
-        print(__doc__)
+        raise Incomplete("something is missing")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.exit(main(sys.argv[1:]))

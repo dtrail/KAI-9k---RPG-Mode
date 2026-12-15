@@ -3,12 +3,14 @@
 ## Commands (`python3 /root/rpg/engine.py …`)
 | Situation | Command |
 |---|---|
-| Start of every story turn | `act "<what the player does>"` (where things stand, waiting events, next steps) |
+| Start of every story turn | `act "<what the player does>"` (story so far, where things stand, waiting events, next steps) |
+| The player uses an item or travels | `act --use "<item>"` · `act --travel "<place>"` (starts the turn and does it) |
 | Only look up where things stand | `status` |
 | Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard) |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
 | Player is hit | `damage <dice>` (`--ap` ignores armor) |
 | Healing | `heal <dice>` · stimpack: `item use "Stimpack"` heals by itself |
+| Wounds and trouble that last | `condition add "broken arm"` · `condition remove "broken arm"` (the HUD always shows them) |
 | Reroll with luck | `luck`, then `check` again · after a long rest: `luck rest` |
 | Money | `credits +200` / `credits -50` (refuses if there is not enough) |
 | Items | `item add "<name>" [qty] [--damage 2d6 [--skill Melee]] [--armor 1] [--heal 1d6] [--bonus Hacking:1] [--effect "…"]` · `item use "<name>" [qty]` · `item remove "<name>" [qty]` · `equip "<name>"` |
@@ -16,7 +18,7 @@
 | People the player met | `contact "<name>" "<who they are, what they want>"` |
 | Experience | `xp 1` (finished job; 2 for a big one) · `upgrade "<skill>"` |
 | Travel (player's wish only) | `travel "<place>"` · reveal a known place: `discover "<place>"` |
-| Pause | `toggle` |
+| Pause | `toggle` (a new action of the player ends it by itself) |
 
 Skills: Melee, Athletics, Shooting, Stealth, Hacking, Tech, Medicine, Perception, Persuasion, Streetwise (German names work too).
 Attributes: BODY, REF, TECH, MIND, PRES.
@@ -28,6 +30,7 @@ python3 /root/rpg/turn.py <<'EOF'
 [Mira|f|calm, mocking]: "You're late, runner."
 [Narrator]: She slides a chip across the table.
 ACTIONS: Take the chip | Ask about the job | Leave
+DO: item add "Data chip" | contact "Mira" "offers a job in the Dataflow bar"
 LOG: Met Mira in the Dataflow bar, she offers a job.
 LOOK: Mira=young woman, silver undercut, red jacket
 PLACE: smoky bar, neon signs, rain on the windows
@@ -36,32 +39,36 @@ EOF
 ```
 - Speaker tags: `[Narrator]:` for narration, `[Name|m or f|style]:` the first time a character speaks, later `[Name]:`.
   After each spoken line go back to `[Narrator]:`. The player sees "Narrator:" and names, never the tags; the WebUI voices every speaker.
-- ACTIONS: 2–4 concrete options. The player can always type a free action too.
+- ACTIONS: 2–4 concrete options of 2–6 words. The player can always type a free action too.
+- DO: what this scene changes, engine commands separated by `|`: damage, heal, credits, item, equip, quest, contact,
+  condition, xp, luck, discover. They run before the HUD is made, so it already shows the new numbers.
+  What you ran as a command of its own in this turn is not repeated here. `DO failed` / `DO skipped` in the output = that one
+  change was not made: correct the line and run turn.py again with the same scene, nothing is booked or voiced twice.
+  `NOT ENOUGH CREDITS`: nothing was paid, so the items in this DO line were not handed over either; the HUD tells the player.
+- Your memory is not the save. A wound, money, an item, a job or a person that stands only in the text is gone in the next chat.
 - LOOK and PLACE in English, only for new characters and places (pictures are painted once).
 - Answer with exactly the kai-ui block turn.py prints. A `GM NOTE` on stderr is a reminder: still answer with the block.
 - No heredoc possible: write the same text to /tmp/turn.txt and run `python3 /root/rpg/turn.py /tmp/turn.txt`.
 - Waiting events (heartbeat, interrupted trips) show up in this HUD once and are cleared afterwards.
-- The HUD shows ONE area: the story with its actions. Menus: `python3 /root/rpg/hud.py --tab <character|inventory|quests|map|settings>`;
-  `--tab action` = the last scene again (nothing new is voiced). No story turn for a menu.
+- Every HUD carries the story and all tabs; the player switches them without you. `hud.py` without a new scene shows the last one again:
+  `python3 /root/rpg/hud.py --tab <action|character|inventory|quests|map>` opens that tab first. Pages of their own:
+  `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests|map> --all`.
 
 ## Buttons
-They arrive as `Responded with: action: <event>, …`. If there is `run: <command>`, run exactly that first.
-- `free_action` → `free_action: …` is what the player does. Resolve it like any action.
-- `open_area`, `equip_item`, `upgrade_skill`, `toggle_pause`, `start_webui`, `restart_webui`, `stop_webui` → menu: the `run:` command prints
-  the finished block, answer with it. No story turn.
-- `use_item`, `travel` and your own ACTIONS → the `run:` command ends with `engine.py act`: do the steps it prints, the scene
-  goes through turn.py. A scene you only write into the chat is neither saved nor voiced.
-- `action_with_item` → the player wants to do something with that item: use it in the scene or ask what.
-- A full backpack, map or skill list folds into one dropdown: the answer then carries `inv_use`, `inv_equip`, `inv_other`,
-  `travel_to` or `up_skill` with the chosen entry instead of `run:`. Put that name into the command `gm:` shows.
-- `set_language` / `create_character` → see "New game".
-- Any other event is one of your own ACTIONS.
+They arrive as `Responded with: run: <command>, gm: <kind of turn>, …`. Run exactly that command first, then:
+- `gm: story turn` → the command is `engine.py act …`: do the steps it prints, the scene goes through turn.py. A scene you only
+  write into the chat is neither saved nor voiced.
+- `gm: story turn, fill in <inv_use>` (or `<travel_to>`) → a dropdown: the chosen entry follows in the message
+  (`inv_use: Stimpack`). Put it into the command in place of `<inv_use>`. `NOT DONE` = you left the placeholder in.
+- `gm: menu` → no story turn: the command prints the finished block, answer with it.
+- `free_action: …` is what the player typed. Resolve it like any action.
+- `action: set_language` / `action: create_character` → see "New game".
+- `Pressed: …` or a button without `run:` comes from a block you wrote yourself: treat its text as the player's action, start with `act`.
 
 ## New game
 1. `engine.py newgame` (only when the player asks; the old game is archived, not deleted).
    It prints the language picker: answer with that block. Lost it? `python3 /root/rpg/hud.py --create` shows the current step.
-2. Its answer `Responded with: action: set_language, lang: xx` → the command in `run:`
-   (typed language: `engine.py language "<language>"`).
+2. Its answer → the command in `run:` (typed language: `action: set_language` → `engine.py language "<language>"`).
    That prints the character form (name, gender, role, 5 attribute sliders, look): answer with that block.
 3. Form answer `Responded with: action: create_character, …` → the whole answer through a quoted heredoc,
    so quotes and `$` in names stay text: `python3 /root/rpg/engine.py create <<'EOF'` + answer + `EOF`
