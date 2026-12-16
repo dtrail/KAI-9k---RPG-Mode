@@ -2,6 +2,10 @@
 
 ## ✅ Status: *Stable*
 
+> 🚀 **There is a much better version: [Neon Ash](https://github.com/dtrail/Neon-Ash).** Inside Kai this game is rather slow, because
+> the model has to run the commands and copy the whole screen in every turn. Neon Ash is the same game without Kai: it runs in the
+> browser on Android, Windows, macOS and Linux, and a turn takes a few seconds. This repository stays as it is.
+
 > ⚠️ **Play in Kai's normal chat. Do NOT use Kai's interactive mode.** Kai's own prompt in interactive mode makes the model build
 > its own UI instead of the game's HUD; you get a few buttons, no free-action field and no voice. In the normal chat every turn
 > is a complete HUD with the whole scene as a visual novel.
