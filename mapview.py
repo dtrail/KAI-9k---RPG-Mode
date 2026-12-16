@@ -26,7 +26,7 @@ TYPE_STYLE = {  # type -> (emoji for the grid, svg colour, short svg glyph)
 }
 DEFAULT_STYLE = ("📌", "#e0e0e0", "•")
 GRID_COLS, GRID_ROWS = 7, 6
-W, H = 400, 300
+W, H = 400, 480  # upright like the phone: a page of its own
 
 
 def map_data(state):
@@ -34,7 +34,7 @@ def map_data(state):
     nodes = [n for n in (m.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
     edges = [e for e in (m.get("edges") or []) if isinstance(e, (list, tuple)) and len(e) == 2]
     loc = state.get("location")
-    here = loc.get("node") if isinstance(loc, dict) else None
+    here = (loc.get("node") or (loc.get("between") or [None])[0]) if isinstance(loc, dict) else None  # between: old saves
     if not here and nodes:
         name = loc.get("name") if isinstance(loc, dict) else loc
         here = next((n["id"] for n in nodes if n.get("name") == name), None)
@@ -49,14 +49,13 @@ def neighbours(edges, node_id):
     return [b if a == node_id else a for a, b in edges if node_id in (a, b)]
 
 
-def route(state, start_ids, target_id):
-    """Shortest path over DISCOVERED places: start_ids = [node] or the two ends of a road.
-    -> [node ids] incl. start, or None."""
+def route(state, start_id, target_id):
+    """Shortest path over DISCOVERED places -> [node ids] incl. start, or None."""
     nodes, edges, _ = map_data(state)
     known = {n["id"] for n in nodes if n.get("discovered")}
     if target_id not in known:
         return None
-    prev = {s: None for s in start_ids if s in known}
+    prev = {s: None for s in [start_id] if s in known}
     todo = list(prev)
     while todo:
         cur = todo.pop(0)
@@ -73,15 +72,6 @@ def route(state, start_ids, target_id):
     return None
 
 
-def position(state):
-    """-> (node id | None, (a, b) | None): either at a place or on the road between two."""
-    loc = state.get("location") if isinstance(state.get("location"), dict) else {}
-    between = loc.get("between")
-    if isinstance(between, list) and len(between) == 2:
-        return None, tuple(between)
-    return map_data(state)[2], None
-
-
 def hinted(nodes, edges):
     """Undiscovered nodes adjacent to a discovered one (shown as '?')."""
     disc = {n["id"] for n in nodes if n.get("discovered")}
@@ -91,7 +81,7 @@ def hinted(nodes, edges):
 def version(state):
     nodes, edges, here = map_data(state)
     # everything the picture shows: names (language switch, new game), positions, roads, legend language
-    raw = json.dumps([nodes, edges, position(state), i18n.current(state)], sort_keys=True, default=str)
+    raw = json.dumps([nodes, edges, here, H, i18n.current(state)], sort_keys=True, default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:5]  # the GM types it again in every HUD
 
 
@@ -141,7 +131,7 @@ def svg(state):
         _, colour, glyph = TYPE_STYLE.get(n.get("type"), DEFAULT_STYLE)
         filled = n.get("visited") or n["id"] == here
         if n["id"] == here:
-            out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="16" fill="none" stroke="#ff2e88" stroke-width="2.5"/>')
+            out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="17" fill="none" stroke="#ff2e88" stroke-width="3.5"/>')
         out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="10" fill="{colour if filled else "#0b1220"}" '
                    f'stroke="{colour}" stroke-width="2"/>')
         out.append(f'<text x="{x:.0f}" y="{y + 4:.0f}" font-size="10" font-weight="bold" text-anchor="middle" '
@@ -149,11 +139,6 @@ def svg(state):
         label = escape(str(n.get("name", n["id"])).split(" – ")[0])
         out.append(f'<text x="{x:.0f}" y="{y + 26:.0f}" font-size="9.5" text-anchor="middle" font-family="sans-serif" '
                    f'fill="{"#ffffff" if n["id"] == here else "#b0bec5"}">{label}</text>')
-    _, between = position(state)
-    if between and between[0] in by_id and between[1] in by_id:
-        (x1, y1), (x2, y2) = _xy(by_id[between[0]]), _xy(by_id[between[1]])
-        out.append(f'<circle cx="{(x1 + x2) / 2:.0f}" cy="{(y1 + y2) / 2:.0f}" r="8" fill="none" '
-                   f'stroke="#ff2e88" stroke-width="2.5" stroke-dasharray="3,3"/>')
     known = sum(1 for n in nodes if n.get("discovered"))
     out.append(f'<text x="10" y="{H - 10}" font-size="10" font-family="sans-serif" fill="#607d8b">'
                + escape(i18n.t('map_caption', i18n.current(state), known=known, total=len(nodes))) + '</text>')

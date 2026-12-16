@@ -154,10 +154,10 @@ class HudTests(unittest.TestCase):
         ui = self.run_hud("--scene", "Test", "--actions", '[{"label":"A","event":"a"}]',
                           "--narration", "Text.\n[Dex]: Hi.", "--alert", "T|M|success")
         tabs = next(kai_ui.each(ui, "tabs"))
-        self.assertEqual([x["label"].split(" ", 1)[1] for x in tabs["tabs"]], ["Aktion", "Charakter", "Inventar", "Quests", "Karte"])
+        self.assertEqual([x["label"].split(" ", 1)[1] for x in tabs["tabs"]], ["Aktion", "Charakter", "Inventar", "Quests"])
         self.assertEqual(tabs["selectedIndex"], 0)
         self.assertEqual(sent(ui)["⚙️ Settings"], "Responded with: run: python3 /root/rpg/hud.py --tab settings, gm: " + hud.MENU)
-        for want in ("Drohnen", "Menschl. 48", "Kommlink", "Der kalte Datenkern", "Icebreaking", "Sektor 3"):
+        for want in ("Drohnen", "Menschl. 48", "Kommlink", "Der kalte Datenkern", "Icebreaking"):
             self.assertIn(want, texts(ui))
         self.assertNotIn("humanity", texts(ui))  # a badge already, no second time under "Weitere Stats"
         self.assertEqual(next(kai_ui.each(self.run_hud("--tab", "inventar"), "tabs"))["selectedIndex"], 2)
@@ -671,42 +671,29 @@ class LiteRulesTests(unittest.TestCase):
         self.assertIn("No luck left", self.run_engine("luck"))
         self.assertIn("3/3", self.run_engine("luck", "rest"))
 
-    def test_fog_of_war_travel_over_known_places(self):
-        self.assertIn("Discover it first", self.run_engine("travel", "markt"))
-        self.assertIn("Discovered", self.run_engine("discover", "Schwarzmarkt"))
-        with mock.patch("random.randint", return_value=10):  # no travel events
-            out = self.run_engine("travel", "markt")
-        self.assertIn("Arrived", out)
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        self.assertEqual(st["location"]["node"], "markt")
-        self.assertEqual(st["world_tick"], 4)  # 2 legs on foot
-
-    def test_travel_event_stops_at_place_between(self):
-        self.run_engine("discover", "Schwarzmarkt")
-        # leg 1 (danger 2): 6+6 > 4 no event; leg 2 (danger 3): 1+1 <= 5 event, kind 3+2=5 -> Kontrolle
-        with mock.patch("random.randint", side_effect=[6, 6, 1, 1, 3, 2]):
-            out = self.run_engine("travel", "markt")
-        self.assertIn("INTERRUPTED: Kontrolle", out)
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        self.assertEqual(st["location"]["node"], "datenfluss")
-        self.assertTrue(any("Kontrolle" in e for e in st["pending_events"]))
-
-    def test_travel_event_on_first_leg_leaves_player_on_the_road(self):
-        with mock.patch("random.randint", side_effect=[1, 1, 6, 6]):  # event, kind 12 -> Glücksfund
-            out = self.run_engine("travel", "datenfluss")
-        self.assertIn("Glücksfund", out)
-        st = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        self.assertEqual(st["location"]["between"], ["safehouse", "datenfluss"])
-        self.assertEqual(st["world_tick"], 1)
-        with mock.patch("random.randint", return_value=10):
-            self.assertIn("Arrived", self.run_engine("travel", "datenfluss"))
-        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["world_tick"], 2)
-
-    def test_vehicle_lowers_event_chance(self):
-        with mock.patch("random.randint", side_effect=[1, 2]):
-            self.assertIsNone(self.engine.travel_event(1, True)[0])  # 3 > 2 + 1 - 1
-        with mock.patch("random.randint", side_effect=[1, 2, 3, 4]):
-            self.assertIsNotNone(self.engine.travel_event(1, False)[0])
+    def test_at_moves_the_circle_lifts_the_fog_and_costs_time(self):
+        st = lambda: rpgpaths.load_json(rpgpaths.STATE_PATH)  # noqa: E731
+        node = lambda i: next(n for n in st()["map"]["nodes"] if n["id"] == i)  # noqa: E731
+        for name in ("Bar „Datenfluss“", "datenfluss", "Bar 'Datenfluss' – Sektor 3", "Bar Datenfluss, Hinterzimmer", "Bar"):
+            self.run_engine("at", "Safehouse")
+            tick = st()["world_tick"]
+            self.assertIn("NOW AT: Bar 'Datenfluss'", self.run_engine("at", name))
+            self.assertEqual((st()["location"]["node"], st()["world_tick"]), ("datenfluss", tick + 2))
+            self.assertEqual(self.run_engine("at", name), "")  # still there: no time, nothing to tell
+        self.assertTrue(node("datenfluss")["visited"])
+        self.assertFalse(node("markt")["discovered"])
+        self.run_engine("at", "Gasse hinter der Bar")  # near the bar: only the name changes
+        self.assertEqual((st()["location"]["name"], st()["location"]["node"]), ("Gasse hinter der Bar", "datenfluss"))
+        self.run_engine("at", "Schwarzmarkt")  # the story found it
+        self.assertEqual((st()["location"]["node"], node("markt")["discovered"]), ("markt", True))
+        before = st()
+        for junk in ("", " ", "<where the player is at the end of this scene>", "."):
+            self.run_engine("at", junk)
+        self.assertEqual(st(), before)
+        self.run_engine("travel", "Safehouse")  # souls from before December 16
+        self.assertEqual(st()["location"]["node"], "safehouse")
+        self.assertIn("Discovered", self.run_engine("discover", "Ripperdoc"))
+        self.assertEqual(st()["location"]["node"], "safehouse")
 
     def test_init_from_template_never_overwrites(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, {"mine": True})
@@ -738,31 +725,30 @@ class MapTests(unittest.TestCase):
     def test_hud_map_tab_with_and_without_server(self):
         with mock.patch.object(hud, "webui_running", return_value=False):
             ui, page = every_hud(self.st)[0], every_hud(self.st)[4]
-        self.assertIn("🛒 Kiosk 24/7 – Sektor 1", texts({"type": "column", "children": tab(ui, "map")}))
-        self.assertNotIn("table", [n["type"] for n in tab(ui, "map")])  # the emoji map costs too much for every turn
+        self.assertIn("--tab map", sent(ui)[hud.t("tab_map")])  # a button, not part of every answer
+        self.assertIn("🛒 Kiosk 24/7 – Sektor 1", texts(page))
         self.assertEqual(len(next(kai_ui.each(page, "table"))["headers"]), 7)
-        buttons = sent({"type": "column", "children": tab(ui, "map")})
-        self.assertEqual(buttons["Bar 'Datenfluss' · 2 Ticks"],
-                         'Responded with: run: python3 /root/rpg/engine.py act --travel "datenfluss", gm: ' + hud.STORY)
-        self.assertIn("Kiosk 24/7 · 2 Ticks", buttons)
         with mock.patch.object(hud, "webui_running", return_value=True):
-            content = tab(every_hud(self.st)[0], "map")
-        self.assertIn("/map.svg?v=", content[0]["url"])
-        self.assertEqual([n["type"] for n in content], ["image", "text", "row"])
+            page = every_hud(self.st)[4]
+        self.assertIn("/map.svg?v=", next(kai_ui.each(page, "image"))["url"])
+        for p in (page, every_hud(self.st)[4]):  # only to look at: no way to slip out of a dangerous scene
+            self.assertEqual(list(sent(p)), [hud.t("back_to_scene")])
 
     def test_list_of_places_begins_with_where_the_player_is(self):
         st = full_state()
         st["location"] = {"name": "Containerhafen – Sektor 7", "node": "hafen"}
         with mock.patch.object(hud, "webui_running", return_value=False):
-            places = next(kai_ui.each(tab(every_hud(st)[0], "map"), "list"))["items"]
+            places = next(kai_ui.each(every_hud(st)[4], "list"))["items"]
         self.assertTrue(places[0]["value"].startswith("📍 Containerhafen"), places[0])
 
     def test_places_with_the_same_short_name_keep_their_sector(self):
         for n in self.st["map"]["nodes"]:
             if n["id"] == "datenfluss":
                 n["name"] = "Kiosk 24/7 – Sektor 9"
-        labels = sent({"type": "column", "children": tab(every_hud(self.st)[0], "map")})
-        self.assertLessEqual({"Kiosk 24/7 – Sektor 1 · 2 Ticks", "Kiosk 24/7 – Sektor 9 · 2 Ticks"}, set(labels))
+        import engine
+        self.assertLessEqual({"Kiosk 24/7 – Sektor 1", "Kiosk 24/7 – Sektor 9"}, set(engine.places(self.st)[0]))
+        self.assertEqual(engine.find_node(self.st, "Kiosk 24/7 – Sektor 9")["id"], "datenfluss")
+        self.assertIsNone(engine.find_node(self.st, "Kiosk 24/7"))  # which one? then it is only a name
 
     def test_lite_hud_badges_skill_totals_and_commands(self):
         st = lite_state()
@@ -893,29 +879,18 @@ class VisualNovelTests(unittest.TestCase):
             if os.path.exists(f):
                 os.remove(f)
 
-    def test_vn_cards_sides_and_portraits(self):
-        st = lite_state()
-        st["player"]["name"] = "Name"
-        v = hud.view(st)
-        urls = {"char:mira": "http://x/img/1"}
-        blocks = hud.vn_blocks(self.NARR, v, urls)
-        kinds = [b["type"] for b in blocks]
-        self.assertEqual(kinds, ["text", "card", "card", "card", "text"])
-        side = lambda b: b["children"][0].get("contentAlignment", "left")  # left is Kai's default
-        self.assertEqual([side(b) for b in blocks[1:4]], ["left", "center_end", "center_end"])
-        self.assertEqual(blocks[1]["children"][0]["imageUrl"], "http://x/img/1")
-        self.assertNotIn("imageUrl", blocks[3]["children"][0]["children"][0])  # no picture -> initials
-        self.assertEqual(blocks[1]["children"][1]["source"], "Mira")
+    def test_vn_cards_name_the_speaker(self):
+        blocks = hud.vn_blocks(self.NARR)
+        self.assertEqual([b["type"] for b in blocks], ["text", "quote", "quote", "quote", "text"])
+        self.assertEqual(blocks[1]["source"], "Mira")
 
-    def test_visual_items_reuse_looks(self):
+    def test_the_first_description_of_a_place_stays(self):
         st = red_state()
-        hud.remember_looks(["Mira=woman, silver undercut"], "rusty safehouse, bunk bed", st)
-        items = hud.scene_visual_items(st, hud.view(st), self.NARR)
-        by = {i["key"]: i for i in items}
-        self.assertEqual(by["loc:safehouse"]["prompt"], "rusty safehouse, bunk bed")
-        self.assertEqual(by["char:mira"]["prompt"], "a woman, feminine face, female, woman, silver undercut")
-        self.assertEqual(by["char:dex"]["prompt"], "a man, masculine face, male")
-        self.assertEqual(len(items), 4)  # place + Mira + player + Dex
+        hud.remember_look("rusty safehouse, bunk bed", st)
+        hud.remember_look("something else", st)
+        self.assertEqual(hud.location_item(st), {"kind": "location", "key": "loc:safehouse", "prompt": "rusty safehouse, bunk bed"})
+        st["location"]["name"] = "Dach"  # a spot near it has no picture of its own
+        self.assertEqual(hud.location_item(st)["key"], "loc:safehouse")
 
     def test_images_off_means_no_requests(self):
         with mock.patch.object(hud, "webui_running", return_value=True), \
@@ -1159,8 +1134,8 @@ class PromptLimitTests(unittest.TestCase):
                      "engine.py create", "travel", "gm: story turn", "gm: menu", "run:", "put the chosen entry in for <inv_use>",
                      "act --pick", "MISSED TURN", "NOT DONE", "status", "check", "attack",
                      "damage", "heal", "luck", "credits", "item add", "equip", "quest add", "contact", "condition", "xp",
-                     "upgrade", "discover", "toggle", "act --use", "act --travel", "turn.py", "ACTIONS:", "DO:", "LOG:",
-                     "LOOK:", "PLACE:", "ALERT:", "GM NOTE", "--tab", "--all", "newgame"):
+                     "upgrade", "discover", "toggle", "act --use", "turn.py", "ACTIONS:", "DO:", "LOG:",
+                     "AT:", "PLACE:", "ALERT:", "GM NOTE", "--tab", "--all", "newgame"):
             self.assertIn(word, book)
 
 
@@ -1274,8 +1249,6 @@ class LanguageTests(unittest.TestCase):
         for name in ("hud.py", "engine.py", "mapview.py", "savecheck.py"):
             with open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 used |= set(re.findall(r'\bt\("([a-z_A-Z]+)"', f.read()))
-        used |= {"ev_" + k[3:] + "_hint" for k in used if k.startswith("ev_")}
-        used |= {k + "_hint" for _, k in self.engine.TRAVEL_EVENTS} | {k for _, k in self.engine.TRAVEL_EVENTS}
         used |= {"stat_" + k for k in self.engine.STATS} | {"stat_" + k + "_hint" for k in self.engine.STATS}
         used |= {"skill_" + k for k in self.engine.load_skills()}
         used = {k for k in used if not k.endswith("_")}  # t("stat_" + k): prefixes, covered above
@@ -1341,13 +1314,13 @@ class LanguageTests(unittest.TestCase):
         tmp = os.path.join(SAVE, "lang_es.json")
         es = {k: "ES " + v for k, v in en.items()}
         es["_language"] = "Español"
-        es["travel_button"] = "{name} · ticks"  # placeholder lost -> this key falls back to English
+        es["tick"] = "ticks"  # placeholder lost -> this key falls back to English
         rpgpaths.save_json(tmp, es)
         with mock.patch("sys.stdout", io.StringIO()) as o:
             self.assertEqual(self.i18n.install("es", tmp), 0)
-        self.assertIn("travel_button", o.getvalue())
+        self.assertIn("tick", o.getvalue())
         self.assertEqual(self.i18n.t("do_it", "es"), "ES Do it")
-        self.assertEqual(self.i18n.t("travel_button", "es", name="X", ticks=2), "X · 2 ticks")
+        self.assertEqual(self.i18n.t("tick", "es", n=2), self.i18n.t("tick", "en", n=2))
         self.assertIn("es", self.i18n.available())
         rpgpaths.save_json(tmp, {"do_it": "Hacer"})
         with mock.patch("sys.stdout", io.StringIO()) as o:
@@ -1360,17 +1333,6 @@ class LanguageTests(unittest.TestCase):
         self.assertIn("i18n.py install es", out)
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["language"], "es")
         self.assertIn("New character", json.dumps(hud.creation_form()))  # English until installed
-
-    def test_travel_event_text_in_game_language(self):
-        st = red_state("en")
-        for n in st["map"]["nodes"]:
-            n["discovered"] = True
-        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        with mock.patch("random.randint", side_effect=[1, 1, 3, 3]):  # event, kind 6 -> turf
-            self.run_engine("travel", "datenfluss")
-        ev = rpgpaths.load_json(rpgpaths.STATE_PATH)["pending_events"][0]
-        self.assertTrue(ev.startswith("🚧 Trip to"), ev)
-        self.assertIn("Gang turf", ev)
 
     def test_voices_follow_the_language(self):
         import providers
@@ -1425,7 +1387,7 @@ class NormalChatVnTests(unittest.TestCase):
         out, err = self.run_hud("--scene", "x", "--narration", '[Narrator]: Rain.\n[Mira|f|calm]: "Late."')
         action = tab(shown(out), "action")
         self.assertEqual(action[0]["value"], "Narrator: Rain.")
-        self.assertEqual(action[1]["children"][1], {"type": "quote", "text": '"Late."', "source": "Mira"})
+        self.assertEqual(action[1], {"type": "quote", "text": '"Late."', "source": "Mira"})
         self.assertNotIn("|f|", out)  # voice control parts never visible
         self.assertEqual(err, "")
 
@@ -1440,17 +1402,6 @@ class NormalChatVnTests(unittest.TestCase):
         self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], first)  # not re-sent to the WebUI
         _, err = self.run_hud("--scene", "x", "--narration", "[Narrator]: Two.")
         self.assertEqual(err, "")
-
-
-class PlayerPortraitTests(unittest.TestCase):
-    def test_player_portrait_requested_and_shown_in_character_tab(self):
-        st = red_state("en") | {"character_created": True}
-        st["player"] = dict(st.get("player") or {}, name="Kade", look="tall, red hair", gender="male")
-        items = hud.scene_visual_items(st, hud.view(st), "[Narrator]: Rain.")
-        self.assertIn({"kind": "portrait", "key": "char:kade", "prompt": "a man, masculine face, male, tall, red hair"}, items)
-        rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        face, names = tab(kai_ui.read(hud.build_hud(st, urls={"char:kade": "http://x/kade.png"})), "character")[0]["children"]
-        self.assertEqual((face["imageUrl"], names["children"][0]["value"]), ("http://x/kade.png", "Kade"))
 
 
 class MapVersionTests(unittest.TestCase):
@@ -1486,7 +1437,7 @@ class ButtonContractTests(unittest.TestCase):
             elif run:
                 self.assertIn("menu, no story turn: ", gm)
             seen.add(re.sub(r'"[^<].*', "", (run or gm).split("; ")[0]).strip())
-        for want in ("act", "act --pick", "act --use", 'act --use "<inv_use>"', "act --travel"):
+        for want in ("act", "act --pick", "act --use", 'act --use "<inv_use>"'):
             self.assertIn("python3 /root/rpg/engine.py " + want, seen)
 
     @staticmethod
@@ -1544,7 +1495,7 @@ class NewGameTests(unittest.TestCase):
 class TurnScriptTests(unittest.TestCase):
     SCENE = ('[Narrator]: Regen trommelt.\n[Mira|f|ruhig]: "Du bist spät."\n[Narrator]: Sie schiebt einen Chip rüber.\n'
              'ACTIONS: Chip nehmen | Nach dem Job fragen | Gehen\nLOG: Mira bietet einen Job an.\n'
-             'LOOK: Mira=young woman, silver undercut\nPLACE: smoky bar, neon signs\n')
+             "AT: Bar 'Datenfluss'\nLOOK: Mira=young woman, silver undercut\nPLACE: smoky bar, neon signs\n")
 
     def setUp(self):
         rpgpaths.save_json(rpgpaths.STATE_PATH, lite_state())
@@ -1565,7 +1516,7 @@ class TurnScriptTests(unittest.TestCase):
             self.assertIn(want, texts(ui))
         self.assertEqual(sent(ui)["Nach dem Job fragen"],
                          'Responded with: run: python3 /root/rpg/engine.py act --pick "Nach dem Job fragen", gm: ' + hud.STORY)
-        for never in ("ACTIONS:", "LOG:", "LOOK:", "|f|", "[Narrator]"):
+        for never in ("ACTIONS:", "LOG:", "LOOK:", "\nAT:", "silver undercut", "|f|", "[Narrator]"):
             self.assertNotIn(never, r.stdout)
         with open(rpgpaths.SCENE_FILE, encoding="utf-8") as f:
             scene = f.read()
@@ -1573,8 +1524,7 @@ class TurnScriptTests(unittest.TestCase):
         self.assertNotIn("ACTIONS", scene)
         with open(rpgpaths.LOG_PATH, encoding="utf-8") as f:
             self.assertIn("Mira bietet einen Job an.", f.read())
-        vis = hud.load_visuals()
-        self.assertEqual(vis["characters"]["mira"]["look"], "young woman, silver undercut")
+        self.assertEqual(hud.load_visuals()["locations"], {"datenfluss": {"look": "smoky bar, neon signs"}})
 
     def test_parse_is_case_insensitive_and_caps_actions(self):
         import turn
@@ -1966,20 +1916,17 @@ class ReviewRound2Tests(unittest.TestCase):
         self.assertIn("rolls Shooting", self.run_engine("item", "add", "Combat rifle", "--damage", "2d6"))
         self.assertIn("rolls Melee", self.run_engine("item", "add", "Stab", "--damage", "1d6", "--skill", "Nahkampf"))
 
-    def test_travel_moves_the_clock_and_marks_places(self):
-        with mock.patch.object(self.engine, "travel_event", return_value=(None, "x")):
-            self.run_engine("travel", "datenfluss")
+    def test_a_trip_moves_the_clock(self):
+        self.run_engine("at", "datenfluss")
         self.assertEqual(self.st()["world_time"], "2089-11-14 09:00")
         st = {"world_time": "Day 1, 23:30", "world_tick": 0}
         self.engine.advance(st, 2)
         self.assertEqual(st["world_time"], "Day 2, 00:30")
         st = self.st()
-        st["location"] = {"name": "road", "node": None, "between": ["datenfluss", "markt"]}
-        for n in st["map"]["nodes"]:
-            n["visited"], n["discovered"] = False, True
+        st["location"] = {"name": "road", "node": None, "between": ["datenfluss", "markt"]}  # interrupted trip of an old save
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        self.run_engine("travel", "markt")
-        self.assertTrue(next(n for n in self.st()["map"]["nodes"] if n["id"] == "markt")["visited"])
+        self.run_engine("at", "markt")
+        self.assertEqual(self.st()["location"]["node"], "markt")
 
     # --- form, buttons, map
     def test_form_needs_five_numbers(self):
@@ -2010,15 +1957,16 @@ class ReviewRound2Tests(unittest.TestCase):
         st["map"]["edges"].append(["kiosk", "x1"])
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         out = self.run_hud("--scene", "x")
-        self.assertIn("x1", texts({"type": "column", "children": tab(shown(out), "map")}))
+        with mock.patch.object(hud, "webui_running", return_value=False):
+            page = self.run_hud("--tab", "map")
+        self.assertIn("x1", texts(shown(page)))
         for never in ("Notfall-HUD", i18n.t("tab_error", err="")[:20]):
-            self.assertNotIn(never, out + self.run_hud("--tab", "map", "--all"))
+            self.assertNotIn(never, out + page)
 
-    def test_map_version_knows_the_road(self):
+    def test_map_version_knows_where_the_player_is(self):
         import mapview
         a, b = self.st(), self.st()
-        a["location"] = {"name": "r", "node": None, "between": ["safehouse", "datenfluss"]}
-        b["location"] = {"name": "r", "node": None, "between": ["safehouse", "kiosk"]}
+        a["location"], b["location"] = {"name": "r", "node": "kiosk"}, {"name": "r", "node": "datenfluss"}
         self.assertNotEqual(mapview.version(a), mapview.version(b))
 
     # --- scene formats and scripts
@@ -2048,9 +1996,6 @@ class ReviewRound2Tests(unittest.TestCase):
         self.assertNotEqual(server.speaker_key_from_name("Михаил"), server.speaker_key_from_name("Анна"))
         self.assertNotEqual(turn.slug("Атаковать"), turn.slug("Бежать"))
         self.assertIn('engine.py act --pick "Бежать"', sent(every_hud(self.st(), scene="x", actions=[{"label": "Бежать"}])[0])["Бежать"])
-
-    def test_player_portrait_follows_the_form_not_the_tag(self):
-        self.assertEqual(hud.known_gender("vex", "Vex", ["Vex", "m"], {"gender": "female"}), "woman")
 
     def test_voices_by_locale(self):
         import providers
@@ -2134,9 +2079,9 @@ class KaiLimitTests(unittest.TestCase):
 
     def test_a_turn_stays_small(self):
         """The model types the whole HUD again: its length is the waiting time of a round (200 tokens = 1 second)."""
-        for st, most in ((lite_state(), 4300), (full_state(), 6600)):
+        for st, most in ((lite_state(), 3300), (full_state(), 5400)):
             with mock.patch.object(hud, "webui_running", return_value=True):
-                self.assertLess(len(hud.dump(hud.fitted_hud(st, narration=self.SCENE, urls={"loc:x": "http://127.0.0.1:8000/img/0123456"}))), most)
+                self.assertLess(len(hud.dump(hud.fitted_hud(st, narration=self.SCENE, picture="http://127.0.0.1:8000/img/0123456"))), most)
         st["quests"] *= 30
         st["player"]["inventory"] *= 10
         st["contacts"] = {f"P{i}": "x" * 300 for i in range(300)}
@@ -2149,7 +2094,7 @@ class KaiLimitTests(unittest.TestCase):
         self.assertEqual(next(kai_ui.each(menu, "tabs"))["selectedIndex"], 2)
         for want in ("Regen.", "Hallo.", "Fliehen", "Freie Aktion"):
             self.assertIn(want, texts({"type": "column", "children": tab(menu, "action")}))
-        for page in (self.menu("inventory", "--all"), self.menu("settings")):
+        for page in (self.menu("inventory", "--all"), self.menu("map"), self.menu("settings")):
             self.assertEqual(list(kai_ui.each(page, "tabs")), [])
             self.assertEqual(sent(page)[i18n.t("back_to_scene")], "Responded with: run: python3 /root/rpg/hud.py --tab action, gm: " + hud.MENU)
         self.assertEqual(rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["id"], voiced)  # not voiced twice
@@ -2169,16 +2114,17 @@ class KaiLimitTests(unittest.TestCase):
     def test_pages_show_everything_of_a_long_game(self):
         st = full_state()
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
-        inv, quests, places = (texts(self.menu(k, "--all")) for k in ("inventory", "quests", "map"))
+        with mock.patch.object(hud, "webui_running", return_value=False):  # the map as a list
+            inv, quests, places = (texts(self.menu(k, "--all")) for k in ("inventory", "quests", "map"))
         for i in st["player"]["inventory"]:
             self.assertIn(i["name"], inv)
         for want in [q["title"] for q in st["quests"]] + list(st["contacts"]):
             self.assertIn(want, quests)
-        self.assertIn("Kiosk 24/7 · 2 Ticks", places)
+        self.assertIn("Kiosk 24/7", places)
 
     def test_endless_scene_is_cut_at_the_end_not_in_the_middle(self):
         ui = texts(self.turn("[Narrator]: Anfang.\n" + ("[Mira|f]: \"" + "Du bist spät. " * 60 + "\"\n") * 30 + "ACTIONS: Fliehen"))
-        for want in ("Anfang.", "Fliehen", "Freie Aktion", "Stimpack", "Kiosk 24/7"):  # and every tab is still there
+        for want in ("Anfang.", "Fliehen", "Freie Aktion", "Stimpack", "Netrunner"):  # and every tab is still there
             self.assertIn(want, ui)
 
 
@@ -2208,7 +2154,45 @@ class StoryTurnTests(unittest.TestCase):
         self.assertEqual(sent(ui, free_action="Ich warte")["Ausführen"],
                          f"Responded with: run: python3 /root/rpg/engine.py act, gm: {hud.STORY}, free_action: Ich warte")
 
-    def test_using_and_travelling_happen_in_the_same_call_and_only_once(self):
+    def test_the_scene_says_where_the_player_is(self):
+        """2026-12-16: the story went to the bar, map and status line stayed at the safehouse."""
+        wanted = []
+        paint = lambda items: (wanted.append([i["key"] for i in items]) or {i["key"]: "http://x/" + i["key"][4:] for i in items}, None)  # noqa: E731
+        pictures = lambda ui: [n["url"] for n in kai_ui.each(ui, "image")]  # noqa: E731
+        where = lambda: rpgpaths.load_json(rpgpaths.STATE_PATH)["location"]  # noqa: E731
+        with mock.patch.object(hud, "request_visuals", paint):
+            self.assertEqual(pictures(self.turn("[Narrator]: Regen am Fenster.\nAT: Safehouse")), ["http://x/safehouse"])
+            self.assertEqual(pictures(self.turn_after("Warten", "[Narrator]: Nichts geschieht in dieser Nacht.\nAT: Safehouse")), [])
+            out = self.run_engine("act", "Zur Bar")
+            self.assertIn("AT = Safehouse or Bar 'Datenfluss' or Kiosk 24/7, copied exactly", out)
+            self.assertIn("Ripperdoc 'Nadel'", out)  # next to a known place, the story may lead there
+            self.assertNotIn("Containerhafen", out)
+            for scene in ("[Narrator]: Die Bar liegt vor dir, rotes Licht.\nAT: Bar 'Datenfluss'\nPLACE: smoky bar, neon",
+                          "[Narrator]: Die Bar liegt vor dir, rotes Licht überall.\nAT: Bar 'Datenfluss'"):  # once more, corrected
+                ui = self.turn(scene)
+                self.assertEqual(pictures(ui), ["http://x/datenfluss"])
+                self.assertIn("Bar 'Datenfluss'", texts(next(kai_ui.each(ui, "card"))))  # the status line
+            self.assertEqual(where()["node"], "datenfluss")
+            tick = rpgpaths.load_json(rpgpaths.STATE_PATH)["world_tick"]
+            self.menu("map")
+            self.assertEqual(pictures(self.menu("action")), ["http://x/datenfluss"])  # back from a menu: the same scene
+            wanted.clear()
+            for at in ("Bar 'Datenfluss'", "Hinterhof der Bar", "Bar 'Datenfluss'"):  # inside or near it
+                self.assertEqual(pictures(self.turn_after("Weiter", f"[Narrator]: Szene bei {at}, {tick} {len(wanted)} {at[::-1]}.\nAT: {at}")), [])
+                self.assertIn(at, where()["name"])
+            self.assertEqual(wanted, [])  # nothing is even asked for
+            self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["world_tick"], tick)
+            ui = self.turn_after("Zurück", "[Narrator]: Wieder daheim, endlich trocken.\n**AT:** Safehouse – Sektor 1")
+            self.assertEqual(pictures(ui), ["http://x/safehouse"])  # back again: the stored picture
+            self.assertEqual(pictures(self.turn_after("Essen", "[Narrator]: Kalte Nudeln aus dem Automaten.")), [])  # AT forgotten
+            self.assertEqual(where()["node"], "safehouse")
+        self.assertNotIn("AT:", rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)["text"])
+
+    def turn_after(self, action, scene):
+        self.run_engine("act", action)
+        return self.turn(scene)
+
+    def test_using_happens_in_the_same_call_and_only_once(self):
         self.turn("[Narrator]: Regen.")
         self.change(hp=1)
         with mock.patch("random.randint", return_value=3):
@@ -2220,10 +2204,6 @@ class StoryTurnTests(unittest.TestCase):
             self.assertIn("Already done", self.run_engine("act", "--use", "Stimpack"))
             self.turn("[Narrator]: Besser.\nDO: item use \"Stimpack\"")  # the GM books it once more
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["player"], after)
-        with mock.patch.object(self.engine, "travel_event", return_value=(None, "x")):
-            out = self.run_engine("act", "--travel", "Kiosk 24/7 · 2 Ticks")  # as it stands in the dropdown
-        self.assertIn("PLAYER ACTION: travel to Kiosk 24/7", out)
-        self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH)["location"]["node"], "kiosk")
 
     def test_pressing_every_button_works(self):
         """What the GM does with a press: fill in the chosen entry, run the command, answer with the block or write the scene."""
@@ -2231,13 +2211,13 @@ class StoryTurnTests(unittest.TestCase):
         st = full_state()
         rpgpaths.save_json(rpgpaths.STATE_PATH, st)
         pages = [self.turn("[Narrator]: Regen.\nACTIONS: Nimm den \"Chip\" | Zahle $5 | Geh")]
-        pages += [self.menu(k, "--all") for k in hud.LOCAL_TABS[1:]] + [self.menu("settings")]
+        pages += [self.menu(k, "--all") for k in hud.LOCAL_TABS[1:]] + [self.menu("map"), self.menu("settings")]
         menus = {n["id"]: n["options"] for ui in pages for n in kai_ui.each(ui, "select")}
-        self.assertEqual(set(menus), {"inv_use", "travel_to"})
+        self.assertEqual(set(menus), {"inv_use"})
         runs = {re.search(r"run: (.*), gm: ", msg)[1] for ui in pages for msg in sent(ui).values()}
         runs = {r for r in runs if "<" not in r} | {r.replace(f"<{sid}>", o) for r in runs for sid, options in menus.items()
                                                     if f"<{sid}>" in r for o in options}
-        self.assertGreater(len(runs), 45)
+        self.assertGreater(len(runs), 30)
         for run in sorted(r for r in runs if "start_webui" not in r):
             rpgpaths.save_json(rpgpaths.STATE_PATH, st)
             if os.path.exists(rpgpaths.OPEN_TURN_PATH):
@@ -2252,12 +2232,12 @@ class StoryTurnTests(unittest.TestCase):
                 self.assertNotRegex(out, "Unknown|NOT DONE|not in the inventory|not used up|No known road", run)
             else:
                 shown(out)
-            if re.search("--use|--travel|upgrade|equip|toggle|language", run):
+            if re.search("--use|upgrade|equip|toggle|language", run):
                 self.assertNotEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), st, run)  # and it did something
 
     def test_unfilled_placeholders_are_refused(self):
         before = rpgpaths.load_json(rpgpaths.STATE_PATH)
-        for cmd in ("act --use <inv_use>", "act --travel <travel_to>", "act --travel", "damage <dice>", "item add <name>"):
+        for cmd in ("act --use <inv_use>", "act --use", "at <place>", "damage <dice>", "item add <name>"):
             self.assertIn("NOT DONE", self.run_engine(*cmd.split()), cmd)
         self.assertEqual(rpgpaths.load_json(rpgpaths.STATE_PATH), before)
         self.assertFalse(os.path.exists(rpgpaths.OPEN_TURN_PATH))

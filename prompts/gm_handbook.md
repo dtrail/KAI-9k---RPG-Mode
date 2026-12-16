@@ -4,7 +4,7 @@
 | Situation | Command |
 |---|---|
 | Start of every story turn | `act "<what the player does>"` (story so far, where things stand, waiting events, next steps) |
-| The player uses an item or travels | `act --use "<item>"` · `act --travel "<place>"` (starts the turn and does it) |
+| The player uses an item | `act --use "<item>"` (starts the turn and does it) |
 | Only look up where things stand | `status` |
 | Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard). The HUD shows every roll above the scene by itself: no numbers in the text, they would be voiced |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
@@ -17,7 +17,7 @@
 | Jobs | `quest add "<title>" "<notes>"` · `quest note "<title>" "<notes>"` · `quest done "<title>"` · `quest fail "<title>"` |
 | People the player met | `contact "<name>" "<who they are, what they want>"` |
 | Experience | `xp 1` (finished job; 2 for a big one) · `upgrade "<skill>"` |
-| Travel (player's wish only) | `travel "<place>"` · reveal a known place: `discover "<place>"` |
+| Where the player is | the `AT:` line of turn.py, every turn · the player only hears of a place: `discover "<place>"` |
 | Pause | `toggle` (a new action of the player ends it by itself) |
 
 Skills: Melee, Athletics, Shooting, Stealth, Hacking, Tech, Medicine, Perception, Persuasion, Streetwise (German names work too).
@@ -32,7 +32,7 @@ python3 /root/rpg/turn.py <<'EOF'
 ACTIONS: Take the chip | Ask about the job | Leave
 DO: item add "Data chip" | contact "Mira" "offers a job in the Dataflow bar"
 LOG: Met Mira in the Dataflow bar, she offers a job.
-LOOK: Mira=young woman, silver undercut, red jacket
+AT: Dataflow bar
 PLACE: smoky bar, neon signs, rain on the windows
 ALERT: Hacking|Success, the door opens|success
 EOF
@@ -46,19 +46,23 @@ EOF
   change was not made: correct the line and run turn.py again with the same scene, nothing is booked or voiced twice.
   `NOT ENOUGH CREDITS`: nothing was paid, so the items in this DO line were not handed over either; the HUD tells the player.
 - Your memory is not the save. A wound, money, an item, a job or a person that stands only in the text is gone in the next chat.
-- LOOK and PLACE in English, only for new characters and places (pictures are painted once).
+- AT: where the player is at the end of the scene, in every scene. `act` lists the places of the map: copy the name if the player is
+  there (a place not found yet appears on the map with it). Anywhere else, e.g. on the way or in a side street: a short name of your own.
+- Going somewhere is part of the story, there are no travel buttons. Calm: tell the way in a sentence or two. With a threat in the scene
+  (pursuers, a fight, an alarm) roll first; a failure means: stopped on the way, hurt or followed. AT is then where the player really is.
+- PLACE in English, only when the player reaches a new place: its picture is painted once and shown whenever they come back.
 - Answer with exactly the kai-ui block turn.py prints. A `GM NOTE` on stderr is a reminder: still answer with the block.
 - No heredoc possible: write the same text to /tmp/turn.txt and run `python3 /root/rpg/turn.py /tmp/turn.txt`.
-- Waiting events (heartbeat, interrupted trips) show up in this HUD once and are cleared afterwards.
+- Waiting events (heartbeat) show up in this HUD once and are cleared afterwards.
 - Every HUD carries the story and all tabs; the player switches them without you. `hud.py` without a new scene shows the last one again:
-  `python3 /root/rpg/hud.py --tab <action|character|inventory|quests|map>` opens that tab first. Pages of their own:
-  `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests|map> --all`.
+  `python3 /root/rpg/hud.py --tab <action|character|inventory|quests>` opens that tab first. Pages of their own: `--tab map`,
+  `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests> --all`.
 
 ## Buttons
 They arrive as `Responded with: run: <command>, gm: <what to do with it>, …`. Run exactly that command first, every time, then:
 - `gm: story turn: …` → the command is `engine.py act …`: do the steps it prints, the scene goes through turn.py. A scene you only
   write into the chat is neither saved nor voiced. `MISSED TURN` = that has happened: make up for it in DO and LOG.
-- `put the chosen entry in for <inv_use>` (or `<travel_to>`) → a dropdown: the chosen entry follows in the message
+- `put the chosen entry in for <inv_use>` → a dropdown: the chosen entry follows in the message
   (`inv_use: Stimpack`). Put it into the command in place of `<inv_use>`. `NOT DONE` = you left the placeholder in.
 - `gm: menu, …` → no story turn: the command prints the finished block, answer with it.
 - `act --pick "…"` is a button of the last scene. What the player typed goes into `act "…"` without `--pick`.

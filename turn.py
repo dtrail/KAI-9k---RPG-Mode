@@ -7,15 +7,16 @@
     ACTIONS: Take the chip | Ask about the job | Leave
     DO: contact "Mira" "offers a job in the Dataflow bar" | item add "Data chip"
     LOG: Met Mira in the Dataflow bar, she offers a job.
-    LOOK: Mira=young woman, silver undercut, red jacket
+    AT: Dataflow bar
     PLACE: smoky bar, neon signs, rain on the windows
     EOF
 
-Lines starting with ACTIONS:, DO:, LOG:, LOOK:, PLACE:, ALERT: (Title|Text|success) or TAB: are instructions
-(TAB is ignored: a new scene is always shown); everything else is the scene. The script runs the engine commands
+Lines starting with ACTIONS:, DO:, LOG:, AT:, PLACE: or ALERT: (Title|Text|success) are instructions
+(LOOK: and TAB: from older souls are ignored); everything else is the scene. AT is where the player is at the end of the
+scene: it moves the circle on the map. PLACE describes a new place in English for its picture, painted once on arrival. The script runs the engine commands
 in DO (so the HUD already shows the new numbers), stores the scene for the WebUI (voices), writes LOG to the story
-log, requests pictures and prints the kai-ui HUD. The GM answers with exactly that block. Waiting events
-(heartbeat, travel) are shown in this HUD once, then cleared. The same call twice changes nothing twice: to correct
+log and prints the kai-ui HUD. The GM answers with exactly that block. Waiting events
+(heartbeat) are shown in this HUD once, then cleared. The same call twice changes nothing twice: to correct
 a DO line the script refused, run it again with the same scene.
 
 Without a heredoc: write the same text to a file and run  python3 /root/rpg/turn.py /tmp/turn.txt
@@ -31,8 +32,8 @@ import i18n  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-KEYS = ("ACTIONS", "DO", "LOG", "LOOK", "PLACE", "ALERT", "TAB")
-ALIASES = {"ACTION": "ACTIONS", "AKTIONEN": "ACTIONS", "OPTIONS": "ACTIONS", "OPTIONEN": "ACTIONS", "CHANGES": "DO"}
+KEYS = ("ACTIONS", "DO", "LOG", "AT", "PLACE", "ALERT", "LOOK", "TAB")
+ALIASES = {"ACTION": "ACTIONS", "AKTIONEN": "ACTIONS", "OPTIONS": "ACTIONS", "OPTIONEN": "ACTIONS", "CHANGES": "DO", "ORT": "AT", "LOCATION": "AT"}
 MARKUP = r"[*_`#>\s]*"  # models like **ACTIONS:** or "- ACTIONS:"
 KEY_RE = re.compile(rf"\s*(?:-\s+)?{MARKUP}({'|'.join(KEYS + tuple(ALIASES))}){MARKUP}:{MARKUP}(.*)$", re.I)
 BULLET_RE = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+(.+)$")
@@ -77,8 +78,7 @@ def build_args(scene, opts):
         import json
         argv += ["--actions", json.dumps([{"label": x, "event": slug(x)} for x in labels[:4]], ensure_ascii=False)]
     # --name=value: a text like "-3HP|Hit|error" would otherwise be read as an option and end the turn
-    argv += [f"--look={x}" for x in opts["LOOK"]] + [f"--place-look={x}" for x in opts["PLACE"][-1:]]
-    argv += [f"--alert={x}" for x in opts["ALERT"]] + [f"--tab={x}" for x in opts["TAB"][-1:]]
+    argv += [f"--place-look={x}" for x in opts["PLACE"][-1:]] + [f"--alert={x}" for x in opts["ALERT"]]
     return argv
 
 
@@ -114,6 +114,8 @@ def main(argv=None):
         turn or {"action": "", "at": int(time.time()), "did": last.get("late"), "rolls": last.get("late_rolls")},
         rpgpaths.OPEN_TURN_PATH)
     did, unpaid = engine.do(opts["DO"], book.get("did") or [])
+    for place in opts["AT"][-1:] if scene else []:
+        engine.at(place)
     if book:  # at once: a call that is stopped halfway and repeated must not book twice
         rpgpaths.save_json(path, book | {"did": did})
     argv += [x for done in did for x in ("--did", done)]

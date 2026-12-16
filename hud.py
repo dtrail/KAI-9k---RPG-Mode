@@ -49,8 +49,8 @@ import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-LOCAL_TABS = ["action", "character", "inventory", "quests", "map"]  # in every HUD; Kai switches them without the model
-TAB_KEYS = LOCAL_TABS + ["settings"]
+LOCAL_TABS = ["action", "character", "inventory", "quests"]  # in every HUD; Kai switches them without the model
+TAB_KEYS = LOCAL_TABS + ["map", "settings"]
 TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "inventory", "karte": "map",
                "audio": "settings", "tts": "settings", "einstellungen": "settings"}
 SLOT_KEYS = {"armor": "slot_armor", "head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
@@ -345,9 +345,6 @@ def webui_running():
 
 
 VISUALS_PATH = os.path.join(rpgpaths.SAVE_DIR, "visuals.json")
-GENDER_WORDS = {"m": "man", "male": "man", "mann": "man", "w": "woman", "f": "woman", "female": "woman",
-                "frau": "woman", "männlich": "man", "maennlich": "man", "weiblich": "woman",
-                "d": "androgynous person", "n": "androgynous person"}
 
 
 def subject_key(name):
@@ -362,22 +359,13 @@ def load_visuals():
     return vis
 
 
-def remember_looks(looks, place_look, st):
-    """--look "Name=description" / --place-look "description" -> visuals.json (kept forever)."""
-    if not looks and not place_look:
-        return
-    vis = load_visuals()
-    for spec in looks:
-        if "=" in spec:
-            name, desc = spec.split("=", 1)
-            if name.strip() and desc.strip():
-                vis["characters"].setdefault(subject_key(name), {})
-                vis["characters"][subject_key(name)].update(name=name.strip(), look=desc.strip())
-    if place_look and place_look.strip():
-        loc = st.get("location") if isinstance(st.get("location"), dict) else {"name": st.get("location")}
-        key = subject_key(str(loc.get("node") or loc.get("name") or "ort"))
-        vis["locations"].setdefault(key, {})["look"] = place_look.strip()
-    rpgpaths.save_json(VISUALS_PATH, vis)
+def remember_look(place_look, st):
+    """PLACE: what a new place looks like -> visuals.json. The first description stays: its picture is painted only once."""
+    key = place_key(st)
+    if key and place_look.strip():
+        vis = load_visuals()
+        vis["locations"].setdefault(key, {}).setdefault("look", place_look.strip())
+        rpgpaths.save_json(VISUALS_PATH, vis)
 
 
 def images_wanted():
@@ -409,11 +397,18 @@ def request_visuals(items):
         return {}, t("img_skipped", detail=e)
 
 
-def location_item(st):
+def place_key(st):
+    """The place a picture belongs to: a place of the map. A spot near it ("alley behind the bar") has none of its own."""
     loc = st.get("location") if isinstance(st.get("location"), dict) else {"name": st.get("location")}
-    if not loc.get("name"):
+    place = mapview.map_data(st)[2] if mapview.has_map(st) else loc.get("name")
+    return subject_key(place) if place else None
+
+
+def location_item(st):
+    key = place_key(st)
+    if not key:
         return None
-    key = subject_key(str(loc.get("node") or loc["name"]))
+    loc = st.get("location") if isinstance(st.get("location"), dict) else {"name": st.get("location")}
     look = load_visuals()["locations"].get(key, {}).get("look")
     if not look:
         m = st.get("map") if isinstance(st.get("map"), dict) else {}
@@ -423,43 +418,6 @@ def location_item(st):
         notes = ", ".join(map(str, notes)) if isinstance(notes, list) else notes
         look = ", ".join(str(x) for x in (str(loc["name"]).split(" – ")[0], node.get("type"), notes) if x)
     return {"kind": "location", "key": "loc:" + key, "prompt": look}
-
-
-GENDER_HINT = re.compile(r"\b(man|woman|male|female|guy|girl|boy|lady|gentleman|androgynous|"
-                         r"mann|frau|männlich|weiblich|junge|mädchen)\b", re.I)
-
-
-GENDER_LEAD = {"man": "a man, masculine face, male", "woman": "a woman, feminine face, female"}
-
-
-def known_gender(key, name, tag_parts, player=None):
-    """Gender for a portrait: the player's own choice, then the speaker tag, then the voice registry (characters.json)."""
-    g = str(player.get("gender") or "") if player else ""
-    if not g and len(tag_parts) > 1:
-        g = tag_parts[1].strip()
-    if not g:
-        reg = rpgpaths.load_json(os.path.join(rpgpaths.SAVE_DIR, "characters.json"), {}) or {}
-        rec = reg.get(key) or next((r for r in reg.values() if isinstance(r, dict)
-                                    and subject_key(str(r.get("name", ""))) == key), {})
-        g = str((rec or {}).get("gender", ""))
-    return GENDER_WORDS.get(g.lower())
-
-
-def portrait_item(name, tag_parts, player=None):
-    key = subject_key(name)
-    vis = load_visuals()["characters"].get(key, {})
-    look = vis.get("look") or (player or {}).get("look")
-    gender = known_gender(key, name, tag_parts, player)
-    if not look:
-        style = tag_parts[2].strip() if len(tag_parts) > 2 else ""
-        look = ", ".join(x for x in (GENDER_LEAD.get(gender, gender or "person"), style) if x)
-    elif gender in GENDER_LEAD:
-        # Free picture models drift to androgynous/female faces in neon styles, even with "male" in the
-        # middle of the prompt. The gender must lead, stated plainly and with the face it implies.
-        look = f"{GENDER_LEAD[gender]}, {look}"
-    elif gender and not GENDER_HINT.search(look):
-        look = f"{gender}, {look}"
-    return {"kind": "portrait", "key": "char:" + key, "prompt": look}
 
 
 # --------------------------------------------------------------------------
@@ -505,11 +463,9 @@ def status_card(v):
         [text(t("conditions", list=clip(fmt(v["conditions"]), 200)), "caption", color="error")] if v["conditions"] else [])}
 
 
-def vn_blocks(narration, v, urls):
-    """Visual-novel view of a tagged scene: narrator text plain, every spoken line
-    as a card with the speaker's portrait (player right, NPCs alternate left/right)."""
-    out, sides = [], {}
-    player_key = subject_key(v["name"])
+def vn_blocks(narration):
+    """Visual-novel view of a tagged scene: narrator text plain, every spoken line as a quote with the speaker's name."""
+    out = []
     for tag, body in scene_tags.parse_segments(narration):
         parts = tag.split("|")
         name = parts[0].strip()
@@ -517,36 +473,8 @@ def vn_blocks(narration, v, urls):
             # who speaks stays visible (the WebUI voices this part as the narrator); control parts never are
             out.append(text(t("narrator") + ": " + body, "body"))
             continue
-        key = subject_key(name)
-        if key not in sides:
-            npcs = sum(1 for k in sides if k != player_key)
-            sides[key] = "right" if key == player_key else ("left" if npcs % 2 == 0 else "right")
-        avatar = {"type": "avatar", "name": name, "size": 64}
-        if urls.get("char:" + key):
-            avatar["imageUrl"] = urls["char:" + key]
-        if sides[key] == "right":  # left is where a card puts it anyway
-            avatar = {"type": "box", "contentAlignment": "center_end", "children": [avatar]}
-        out.append({"type": "card", "children": [avatar, {"type": "quote", "text": body, "source": name}]})
+        out.append({"type": "quote", "text": body, "source": name})
     return out
-
-
-def scene_visual_items(st, v, narration):
-    items = []
-    loc = location_item(st)
-    if loc:
-        items.append(loc)
-    seen = set()
-    for tag, _ in scene_tags.parse_segments(narration or ""):
-        parts = tag.split("|")
-        name = parts[0].strip()
-        if name.lower() in NARRATOR_TAGS or subject_key(name) in seen:
-            continue
-        seen.add(subject_key(name))
-        items.append(portrait_item(name, parts, st.get("player") if subject_key(name) == subject_key(v["name"]) else None))
-    # the player's portrait is painted as soon as pictures are on (character tab), not only when they speak
-    if st.get("character_created", True) and isinstance(st.get("player"), dict) and subject_key(v["name"]) not in seen:
-        items.append(portrait_item(v["name"], [v["name"]], st["player"]))
-    return items
 
 
 MAX_ROLLS = 4
@@ -571,19 +499,15 @@ def roll_cards(rolls):
     return cards[-MAX_ROLLS:]
 
 
-def tab_action(v, scene, actions, narration, image=None, urls=None, rolls=()):
-    urls = urls or {}
+def tab_action(v, scene, actions, narration, picture=None, rolls=()):
     try:
         ch = roll_cards(rolls)
     except Exception:  # an odd entry costs the dice, never the scene
         ch = []
-    backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
-    if backdrop:
-        ch.append({"type": "image", "url": backdrop, "aspectRatio": 1.5})
-    if image:
-        ch.append(image)
+    if picture:
+        ch.append({"type": "image", "url": picture, "aspectRatio": 1.5})
     if narration:
-        ch.extend(vn_blocks(narration, v, urls))
+        ch.extend(vn_blocks(narration))
     if scene:
         ch.append(text(scene, "body", bold=bool(narration)))
     for i, a in enumerate(actions):
@@ -595,15 +519,9 @@ def tab_action(v, scene, actions, narration, image=None, urls=None, rolls=()):
     return ch
 
 
-def tab_character(v, urls=None):
-    ch = []
-    portrait = (urls or {}).get("char:" + subject_key(v["name"]))
+def tab_character(v):
     who = " · ".join(str(x) for x in (v["handle"] if v["handle"] != v["name"] else None, v["role"]) if x)
-    avatar = {"type": "avatar", "name": v["name"], "size": 72}
-    if portrait:
-        avatar["imageUrl"] = portrait
-    ch.append({"type": "row", "children": [avatar, {"type": "column", "children": [
-        text(v["name"], "title")] + ([text(who, "caption")] if who else [])}]})
+    ch = [text(v["name"], "title")] + ([text(who, "caption")] if who else [])
     if v["lite"]:
         return ch + lite_character(v)
     if v["stats"]:
@@ -650,9 +568,8 @@ def lite_character(v):
         if lvl < engine.SKILL_MAX and xp > lvl:
             ups.append((t("upgrade_to", skill=name, lvl=lvl + 1, cost=lvl + 1), sid))
     ch.append({"type": "table", "headers": [f"{t('h_skill')} ({t('h_level')})", t("h_roll")], "rows": rows})
-    ch.append(text(t("sheet_hint"), "caption", color="secondary"))
     if v["alone"]:
-        return ch + each_button(v, ups, "upgrade", "character")
+        return ch + [text(t("sheet_hint"), "caption", color="secondary")] + each_button(v, ups, "upgrade", "character")
     if ups:  # seldom needed: in the tab only the way there
         v["more"] = f"{t('upgrade')} ({xp} XP)"
     return ch
@@ -754,38 +671,18 @@ def tab_quests(v):
 
 
 def tab_map(v):
+    """Only to look at: what is known and where the player is. Going somewhere is part of the story, dangers included."""
     st = v["state"]
-    cost = 1 if v["vehicles"] else 2
-    info = text(t("travel_info", mode=t("by_vehicle") if cost == 1 else t("on_foot"), cost=cost), "caption")
     ch = [text(note(v, fmt(v["location_notes"])))] if v["location_notes"] else []
-    if not mapview.has_map(st):  # worlds without a map: the sectors found so far, or any name
-        sectors = [(str(s),) * 3 for s in few(v, v["sectors"]) if s != v["location"]]
-        return ch + [info] + choices(v, "travel_to", sectors, t("travel"), "act --travel") + ([] if sectors else [
-            {"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")},
-            button(t("travel"), "tonal", {"run": ENGINE + 'act --travel "<travel_to>"', "gm": picked("travel_to")},
-                   ["travel_to"])])
-    nodes, _, here = mapview.map_data(st)
-    if webui_running():
+    if not mapview.has_map(st):  # worlds without a map: the sectors found so far
+        ch.append(bullets([("📍 " if s == v["location"] else "") + str(s) for s in v["sectors"]] or [f"📍 {v['location']}"]))
+    elif webui_running():
         ch.append({"type": "image", "url": f"{rpgpaths.WEBUI_URL}map.svg?v={mapview.version(st)}",
-                   "height": 300, "aspectRatio": round(mapview.W / mapview.H, 2)})
-    else:  # no picture: the places as a list, the emoji map on demand (as long as ten buttons)
+                   "height": 600, "aspectRatio": round(mapview.W / mapview.H, 2)})
+    else:
         cells, legend = mapview.grid(st)
-        if v["alone"]:
-            ch.append({"type": "table", "headers": [chr(65 + i) for i in range(mapview.GRID_COLS)], "rows": cells})
-        ch.append(bullets(few(v, legend[::-1])[::-1]))  # the first ones: where the player is, then what is known
-        v["more"] = v["more"] or t("show_all")
-    between = mapview.position(st)[1]
-    short = [str(n["name"]).split(" – ")[0] for n in nodes]
-    targets = []
-    for n in nodes:
-        path = mapview.route(st, list(between) if between else [here], n["id"]) if n.get("discovered") and n["id"] != here else None
-        if path:
-            legs = len(path) - 1
-            ticks = legs * cost + (max(1, cost // 2) if between else 0)
-            name = str(n["name"]).split(" – ")[0]  # as on the map, unless two places share it
-            targets.append((ticks, t("travel_button", name=name if short.count(name) == 1 else n["name"], ticks=ticks), n["id"]))
-    ch.append(info if targets else text(t("no_route"), "caption"))
-    return ch + choices(v, "travel_to", [(label, nid, label) for _, label, nid in sorted(targets)], t("travel"), "act --travel")
+        ch += [{"type": "table", "headers": [chr(65 + i) for i in range(mapview.GRID_COLS)], "rows": cells}, bullets(legend)]
+    return ch + [text(t("map_hint"), "caption")]
 
 
 def area_key(tab):
@@ -844,11 +741,14 @@ def scene_warning(narration):
 
 
 def write_latest_scene(narration, v, actions=(), focus="", did=()):
+    """-> the saved scene. "arrived" = the player has come to another place of the map: only then it has a picture."""
     tagged = scene_tags.normalize_scene(narration)
     if not tagged:
         return None
     turn, last = rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH), rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)
+    place = place_key(v["state"])
     scene = {
+        "place": place, "arrived": bool(place) and (place != last.get("place") or not turn and bool(last.get("arrived"))),
         "id": f"{int(time.time() * 1000)}",
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "tick": v["tick"], "location": v["location"],
@@ -872,13 +772,12 @@ def write_latest_scene(narration, v, actions=(), focus="", did=()):
 MAX_EVENTS = 5
 
 
-def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None,
-              size=SIZES[0], alone=False, rolls=()):
+def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, picture=None, size=SIZES[0], alone=False, rolls=()):
     """Status and alerts, below them all tabs (or `alone`: one area with the way back to the story)."""
     v, area = view(st), area_key(tab)
     v["alone"], (v["most"], v["chars"]) = alone, size
-    build = {"action": lambda v: tab_action(v, scene, actions or [], narration, image, urls, rolls),
-             "character": lambda v: tab_character(v, urls), "inventory": tab_inventory, "quests": tab_quests,
+    build = {"action": lambda v: tab_action(v, scene, actions or [], narration, picture, rolls),
+             "character": tab_character, "inventory": tab_inventory, "quests": tab_quests,
              "map": tab_map, "settings": tab_settings}
 
     def content(name):
@@ -906,21 +805,21 @@ def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, ima
         tabs = {"type": "tabs", "tabs": [{"label": t("tab_" + k), "children": content(k)} for k in LOCAL_TABS]}
         if area != "action":
             tabs["selectedIndex"] = LOCAL_TABS.index(area)
-        root += [tabs, menu_button(t("tab_settings"), "settings", variant="text")]
+        root += [tabs] + [menu_button(t("tab_" + k), k, variant="text") for k in TAB_KEYS[len(LOCAL_TABS):]]
     return {"type": "column", "children": root}
 
 
-def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None, alone=False, rolls=()):
+def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, picture=None, alone=False, rolls=()):
     """The fullest HUD Kai can hand to the model in one piece."""
     for size in SIZES_ALL if alone else SIZES:
-        hud = build_hud(st, scene, actions, narration, alerts, tab, image, urls, size, alone, rolls)
+        hud = build_hud(st, scene, actions, narration, alerts, tab, picture, size, alone, rolls)
         if fits(hud):
             return hud
     keep = min(len(narration or ""), MAX_HUD)
     while not alone and keep > 200:  # a very long scene: the end is missing on screen, the WebUI still voices all of it
         keep = keep * 4 // 5
         shown = (narration[:keep].rsplit(None, 1) or [""])[0] + " …"  # never inside a word or tag
-        hud = build_hud(st, scene, actions, shown, alerts, tab, image, urls, SIZES[-1], rolls=rolls)
+        hud = build_hud(st, scene, actions, shown, alerts, tab, picture, SIZES[-1], rolls=rolls)
         if fits(hud):
             print("GM NOTE: the scene was too long for one screen, its end is cut off there. Keep scenes to "
                   "2-3 short paragraphs. Still answer with this HUD.", file=sys.stderr)
@@ -955,9 +854,7 @@ def main(argv=None):
     p.add_argument("--tab", default=None)
     p.add_argument("--all", action="store_true", help="only the area named by --tab, with its complete lists")
     p.add_argument("--interactive", action="store_true", help=argparse.SUPPRESS)  # old souls: ignored
-    p.add_argument("--image", default="", help="extra scene picture (short English description)")
-    p.add_argument("--look", action="append", default=[], help='"Name=English appearance" (portrait, saved once)')
-    p.add_argument("--place-look", default="", help="English description of the current place (backdrop, saved once)")
+    p.add_argument("--place-look", default="", help="English description of a new place (for its picture, saved once)")
     p.add_argument("--did", action="append", default=[], help=argparse.SUPPRESS)  # turn.py: changes of its DO line
     p.add_argument("--check", action="store_true")
     p.add_argument("--create", action="store_true", help="character-creation form")
@@ -1031,15 +928,12 @@ def main(argv=None):
     except Exception as e:  # missing scene file etc.: show it, keep the HUD
         alerts.append(alert(t("scene_error", err=f"{type(e).__name__}: {e}"), t("scene"), "warning"))
 
-    urls, image, image_err = {}, None, None
+    picture, image_err = None, None
     try:
-        remember_looks(a.look, a.place_look, st)
-        items = scene_visual_items(st, view(st), narration)
-        if a.image.strip():
-            items.append({"kind": "scene", "key": a.image.strip()[:600], "prompt": a.image.strip()})
-        urls, image_err = request_visuals(items)
-        if a.image.strip() and urls.get(a.image.strip()[:600]):
-            image = {"type": "image", "url": urls[a.image.strip()[:600]], "alt": a.image.strip()[:120], "aspectRatio": 1.5}
+        remember_look(a.place_look, st)
+        if not alone and rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("arrived"):
+            urls, image_err = request_visuals([x for x in [location_item(st)] if x])
+            picture = next(iter(urls.values()), None)
     except Exception as e:  # pictures are optional: never let them break the HUD
         image_err = t("img_skipped", detail=f"{type(e).__name__}: {e}")
     if image_err and fresh:
@@ -1050,7 +944,7 @@ def main(argv=None):
         alerts.append(alert(t("kai_restarted"), t("kai_restarted_title"), "warning"))
     try:
         rolls = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("rolls") if narration else ()
-        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls, alone, rolls)
+        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, picture, alone, rolls)
     except Exception as e:  # an odd save must never cost the player the HUD
         alerts.append(alert(t("hud_error", err=f"{type(e).__name__}: {e}"), t("hud"), "error"))
         hud = fallback_hud(alerts, a.scene, actions)
