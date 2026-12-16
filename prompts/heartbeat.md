@@ -6,4 +6,4 @@ Background tick for the text RPG. No chat output. Never change /root/rpg/, never
 2. "EVENT" → invent ONE short line in the language it names: a message from a contact, a rumour, a patrol nearby,
    a deadline coming closer. Fit it to the quests and contacts it lists. Save it:
    python3 /root/rpg/engine.py event "<your line>"
-3. Then send a short push notification with that line. Nothing else.
+3. It prints the text for the push notification. Send exactly that, nothing else.

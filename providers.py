@@ -188,10 +188,6 @@ def azure_tts_scene(parts, key, region, lang="de-DE"):
     return wav_to_pcm(_http(req, "Azure TTS"))
 
 
-def azure_tts(text, voice, key, region, pitch=1.0, style=""):
-    return azure_tts_scene([(text, voice, pitch, style)], key, region)
-
-
 def wav_to_pcm(data):
     with wave.open(io.BytesIO(data)) as w:
         return w.readframes(w.getnframes()), w.getframerate()
@@ -325,6 +321,19 @@ def _update_index(iid, **fields):
 
 def image_path(iid):
     return os.path.join(IMAGE_DIR, f"{iid}.img")
+
+
+def address(iid, idx=None):
+    """The picture's name in its URL. Short, because the GM types it again in every HUD. It contains the prompt and
+    the date: a new game's "safehouse" gets a new address, or Kai's image cache would show the old picture."""
+    meta = (_index() if idx is None else idx).get(iid) or {}
+    return hashlib.sha1(f"{iid}|{meta.get('prompt')}|{meta.get('created')}".encode()).hexdigest()[:7]
+
+
+def find_image(name):
+    """Address -> id | None. The long ids in older HUDs still work."""
+    idx = _index()
+    return name if name in idx else next((iid for iid in idx if address(iid, idx) == name), None)
 
 
 def full_prompt(kind, prompt, sett):

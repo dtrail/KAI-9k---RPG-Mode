@@ -1,6 +1,6 @@
 import asyncio
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response, JSONResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 import json
 import os
@@ -14,8 +14,6 @@ import base64
 import struct
 import re
 import hashlib
-import wave
-import io
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -928,8 +926,8 @@ async def api_latest_scene(after: str = None, wait: float = 0):
         stamp = _scene_stamp()
         if stamp != seen:
             seen = stamp
-            scene = load_json(LATEST_SCENE_PATH) if stamp else {}
-            found = {"exists": True, "scene": scene} if scene else {"exists": False}
+            scene = rpgpaths.load_dict(LATEST_SCENE_PATH) if stamp else {}
+            found = {"exists": True, "scene": scene, "kai_restarted": rpgpaths.app_restarted(scene)} if scene else {"exists": False}
             if after is None or scene and str(scene.get("id") or scene.get("text")) != after:
                 return found
         if time.monotonic() >= end:
@@ -942,28 +940,6 @@ def api_toggle_pause():
     st["paused"] = not st.get("paused", False)
     save_json(STATE_PATH, st)
     return {"paused": st["paused"]}
-
-@app.post("/api/travel")
-def api_travel(data: dict):
-    loc = data.get("location")
-    st = load_json(STATE_PATH)
-
-    if st.get("paused", True):
-        return {"success": False, "message": "Spiel ist pausiert! Bitte erst in HUD fortsetzen."}
-
-    if loc not in st.get("discovered_sectors", []):
-        return {"success": False, "message": "Sektor ist noch nicht entdeckt!"}
-
-    old_loc = st["location"]
-    st["location"] = loc
-
-    # Tick cost based on vehicle
-    cost = 1 if len(st.get("vehicles", [])) > 0 else 2
-    st["world_tick"] = st.get("world_tick", 0) + cost
-
-    save_json(STATE_PATH, st)
-
-    return {"success": True, "message": f"Gereist nach {loc} (Kosten: {cost} Ticks)"}
 
 
 def _gemini_model(sett):
@@ -1267,7 +1243,7 @@ def api_tts_scene(req: TTSSceneRequest):
     untagged paragraphs fall back to the narrator (see scene_tags.py)."""
     if not os.path.exists(LATEST_SCENE_PATH):
         raise HTTPException(status_code=404, detail="No last scene found")
-    scene = load_json(LATEST_SCENE_PATH)
+    scene = rpgpaths.load_dict(LATEST_SCENE_PATH)
     segs = scene_segments(scene.get("text", ""))
     if not segs:
         raise HTTPException(status_code=404, detail="Scene is empty")
@@ -1345,11 +1321,7 @@ def api_visuals(data: dict):
             continue
         iid = providers.register(kind, key, prompt[:600], sett)
         providers.enqueue(iid)
-        # ?v=: the id only depends on the subject, so a new game's "safehouse" has the same path as the old one;
-        # the version (from the stored prompt) keeps Kai's image cache from showing the old picture.
-        meta = providers._index().get(iid, {})
-        ver = hashlib.sha1(f"{meta.get('prompt', '')}|{meta.get('created', '')}".encode()).hexdigest()[:8]
-        urls[key] = f"{rpgpaths.WEBUI_URL}img/{iid}?v={ver}"
+        urls[key] = f"{rpgpaths.WEBUI_URL}img/{providers.address(iid)}"
     return {"urls": urls}
 
 
@@ -1366,13 +1338,12 @@ def api_image(data: dict):
     return {"id": url.rsplit("/", 1)[1], "url": url}
 
 
-@app.get("/img/{iid}")
-def get_image(iid: str):
+@app.get("/img/{name}")
+def get_image(name: str):
     """Serve a painted picture. Kai's image loader may ask before the worker is done:
     then wait a little; on a later turn the cached file is served instantly."""
-    if not re.fullmatch(r"[0-9a-f]{16}", iid):
-        raise HTTPException(status_code=404, detail="Unknown picture")
-    if iid not in providers._index():
+    iid = providers.find_image(name)
+    if not iid:
         raise HTTPException(status_code=404, detail="Unknown picture")
     providers.enqueue(iid)
     got = providers.wait_for(iid, timeout=25)

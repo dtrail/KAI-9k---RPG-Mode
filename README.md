@@ -35,9 +35,25 @@ Configure **at least two AI providers** in Kai (e.g. a free Gemini key plus a fr
 Kai falls back to the other.
 
 **Models that worked well:**
-- **Gemini 3.5 Flash Lite** (Gemini API): fast and the most reliable GM in our tests
-- **Nemotron 3.5 Super VL** (OpenRouter)
-- **Deepseek V4 Flash Free** (OpenCode)
+
+| Model | Why |
+|---|---|
+| **Gemini 3.5 Flash Lite** (Gemini API) | Fast and the most reliable GM in our tests. 1 million tokens of context. Can be overloaded at busy hours, so keep a second provider. |
+| **Nemotron 3.5 Super VL** (OpenRouter, also free) | Follows the commands well: HUD, pictures and voices all arrived. 1 million tokens of context. |
+| **Deepseek V4 Flash Free** (OpenCode) | Worked as a free fallback. |
+
+**What a model needs for this game:**
+- **Tool calls.** The GM has to run shell commands. A model that can't (or garbles them) makes the scene up: nothing is saved or voiced.
+- **A big context window.** Every turn adds a few thousand tokens to the chat (the commands, their output and the HUD the model copies).
+  With 1 million tokens you can play for a long time; with 32,000 the chat is full after a few turns and Kai has to shorten it. Your
+  save is safe either way, it lives in files. A new chat and "continue" empties the context.
+- **Exact copying.** The HUD is several thousand characters of JSON. Weak models change it or mark it wrongly, and you see raw text.
+- **Speed.** Copying the HUD is most of the waiting time, so a fast model matters more than a clever one. Long thinking only costs time.
+
+**Not recommended:**
+- **Routers that pick a random model** (e.g. OpenRouter's automatic choice): sooner or later you get one that is too weak. Pick a fixed model.
+- **Small models on the phone** (e.g. Gemma 4 E2B): Kai gives it 4,096 tokens of context by default, less than one turn may need.
+- **Gemma 4 26B free** (OpenRouter): big enough on paper, but every request was refused when we tried it (December 2026).
 
 ---
 
@@ -65,7 +81,8 @@ Talk to me in my language. Run the commands yourself with the shell tool; show m
    a) Show the full content of `/root/rpg/prompts/soul.txt` in ONE code block and tell me to paste it into Kai's Soul / system instructions (replacing the old one).
    b) Show the full content of `/root/rpg/prompts/heartbeat.md` in ONE code block and tell me to enable the Heartbeat in Kai's agent settings and paste it there.
    c) Tell me to open http://127.0.0.1:8000 in the browser, tick "Enable pictures" (keep Pollinations) and "Enable voice narration" (Gemini TTS with an API key from a second Google account is best; offline voices: `sh /root/rpg/install_local_tts.sh`), save, and set the browser's battery usage to "Unrestricted" in Android's settings.
-   d) Tell me to play ONLY in Kai's normal chat, never in interactive mode, and to start a NEW chat after pasting the soul, then write "new game".
+   d) Tell me to open Kai's settings, tab "General", and to switch OFF "Dynamic UI" (it makes the model invent its own buttons; the game's HUD is shown anyway) and to switch ON "Daemon Mode" (Android then closes Kai less often).
+   e) Tell me to play ONLY in Kai's normal chat, never in interactive mode, and to start a NEW chat after pasting the soul, then write "new game". Whenever Kai was closed or restarted, or I opened another chat in between (tapping a heartbeat message does that too): a new chat again, and write "continue".
 Rules: do not change any file in `/root/rpg/`; never put API keys into the repo; do not start the game in this chat.
 ```
 
@@ -76,11 +93,14 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
    ```bash
    git clone -b stable https://github.com/dtrail/KAI-9k---RPG-Mode.git /root/rpg
    ```
-   This is the **stable** build. To try what is being developed, leave out `-b stable` (that is `master`).
+   This is the **stable** build. The development branch is `master` (`-b master`).
 3. **Soul:** paste [`prompts/soul.txt`](prompts/soul.txt) into Kai's Soul / system instructions.
 4. **Heartbeat:** enable it in Kai's agent settings and paste [`prompts/heartbeat.md`](prompts/heartbeat.md).
    It runs silently, advances world time, rolls background events and sends a push notification when something happens.
-5. Open Kai's **normal chat** (not interactive mode) and say something like:
+5. **Kai's settings, tab *General*:** switch *Dynamic UI* **off** and *Daemon Mode* **on**.
+   Dynamic UI tells the model to invent buttons and forms of its own; the game's HUD is shown anyway. The switch counts for
+   new chats. Daemon Mode makes Android close Kai less often while you are in the browser.
+6. Open Kai's **normal chat** (not interactive mode) and say something like:
    > *"Wake up, Runner. Let's start the adventure in Neon Ash."*
 
 The GM creates the save, starts the WebUI and shows the language picker, then the character form.
@@ -95,7 +115,7 @@ The GM creates the save, starts the WebUI and shows the language picker, then th
 1. **Start the game** in Kai's normal chat (see Installation). The GM starts the WebUI for you.
 2. **Open the WebUI**: *⚙️ Settings* button in the HUD → *Open WebUI* (or `http://127.0.0.1:8000` in the browser).
 3. **Pictures:** tick *"Enable pictures"* and keep the preset engine (**Pollinations**: free, no key).
-   Portraits, places and the map then show up in the chat.
+   Every place on the map then gets one picture, shown when you arrive there.
 4. **Voices:** tick *"Enable voice narration"*, engine **Gemini TTS**, keep the preset cheap model.
    - **Use a Gemini API key from a second Google account** for the voices
      ([Google AI Studio](https://aistudio.google.com/apikey)). If your GM also runs on Gemini, both would otherwise share
@@ -119,29 +139,41 @@ budget, which a few evenings of play use up. Exact free limits change often; che
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
-2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`. Every change (damage, money, items, quests, travel)
-   is a short `engine.py` command too, so nothing gets forgotten or counted twice.
+2. Options that can fail show your chance on the button: *Hack the drone · 🟡 Hacking* (🟢 good, 🟡 open, 🔴 risky). The GM only names
+   skill and difficulty when it writes the option (`[Hacking 13]`); the script works out the chance from your character and rolls when
+   you press it. For actions you type yourself the GM rolls: `engine.py check <skill> <DV>`. The HUD shows the roll above the scene (skill, dice, bonuses, needed
+   number, result). The dice come from the script, not from the model, and are never voiced.
 3. The GM writes the scene with speaker tags and passes it to **one command**:
    ```
    python3 /root/rpg/turn.py <<'EOF'
    [Narrator]: Rain drums on the window.
    [Mira|f|calm]: "You're late, runner."
    ACTIONS: Take the chip | Ask about the job | Leave
+   DO: item add "Data chip" | contact "Mira" "offers a job"
    LOG: Met Mira, she offers a job.
    EOF
    ```
+   `DO:` lists what the scene changes: damage, money, items, quests, people, injuries. The scripts write it into the save before
+   the HUD is built. Nothing depends on the model's memory: every turn starts with the facts and the last scene from the files.
 4. The answer in the chat is **only the HUD block** turn.py printed. The scene is inside it as a visual novel:
-   - the place picture on top,
+   - the dice rolls of this turn, then a picture of the place if you have just arrived there,
    - narrator text labelled **Narrator:** (in German **Erzähler:**),
-   - every spoken line as a card with the speaker's name and portrait,
-   - then the actions and the free-action field, and one button each for character, inventory, quests, map and settings.
-     These menus open on demand (Kai asks the model, so it takes a moment) and lead back to the same scene with
-     *↩ Back to the scene*. That keeps every turn short, so the model can't garble the HUD.
+   - every spoken line as a quote with the speaker's name,
+   - then the actions and the free-action field.
+
+   The tabs ⚡ Action and 📜 Quests come with every answer. *🧬 Character & inventory* opens both on one page, with the options of the
+   scene below them, so you can compare and choose right there. That page, *🗺️ Map*, *⚙️ Settings* and the complete lists (*Show all*,
+   *Upgrade*, *Equip*) are fetched on demand, because Kai has to ask the model for them; *↩ Back to the scene* leads back.
 5. The WebUI voices exactly that scene; the story log is written automatically.
 
 If the GM forgets the scene text or reuses the old one, the scripts remind it (`GM NOTE`), and an old scene is never voiced twice.
 
-**Pause / resume:** the button below the story, or type "pause" / "resume". The heartbeat does nothing while paused.
+**Pause / resume:** the button in *⚙️ Settings*, or type "pause" / "resume". Your next action resumes the game by itself.
+The heartbeat does nothing while paused.
+
+> ⏱️ **Why a turn takes a while:** the scripts need about 0.1 seconds each. The time goes into the model, which types the scene
+> and then the whole HUD, and into Kai, which shows every command for at least 2 seconds. So the HUD is kept as short as Kai
+> allows, and one command does as much as possible.
 
 ---
 
@@ -157,17 +189,17 @@ Story first: the rules are short ([`rules.en.md`](rules.en.md) · [`rules.de.md`
 - **6 roles:** Netrunner, Solo, Techie, Medtech, Fixer, Nomad, each with skills, gear, credits and a bit of cyberware.
 - **HP** = 10 + 2 × Body; armor subtracts from damage; at a third or less −1 on checks; at 0 HP you're down, not dead.
 - **Weapons:** light 1d6, medium/heavy 2d6, very heavy 3d6. **Luck:** 3 points for rerolls.
-- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (upgrade buttons under 🧬 Character).
+- **XP:** 1 per job (2 for a big one); a skill to level N costs N XP (*Upgrade* under 🧬 Character).
 - **The GM never does the maths or edits the save.** `engine.py` has a short command for everything:
   `status`, `check`, `attack`, `damage`, `heal`, `luck`, `credits`, `item add|use|remove`, `equip`, `quest`, `contact`,
-  `xp`, `upgrade`, `travel`, `discover`. It refuses what can't happen (not enough money, item not there).
+  `condition`, `xp`, `upgrade`, `at`, `discover`. It refuses what can't happen (not enough money, item not there).
 - **Custom worlds:** `engine.py init empty_world`, or ask the GM to generate a new world, rules and starting place.
 - Saves from the older rule sets: start a new game (the engine says so; the old game is archived).
 
 ### 🧑‍🎤 Character creation
 
 The GM shows a language picker (English, Deutsch, or type any other language), then a fixed form (`hud.py --create`):
-name, street name, gender, role, the 5 attributes as sliders and your look (for the portrait).
+name, street name, gender, role, the 5 attributes as sliders and your look (the GM describes you that way).
 `engine.py create` builds the character: HP, luck, skills, gear (weapon and armor equipped) and cyberware.
 
 > **Good to know:** Kai's in-chat UI is static. Fields can't react to each other and nothing is calculated live,
@@ -186,20 +218,20 @@ name, street name, gender, role, the 5 attributes as sliders and your look (for 
 
 ### 🗺️ Fog-of-war map
 
-The **🗺️ Map** shows a city map that reveals itself as you play:
+The **🗺️ Map** button opens a large city map that reveals itself as you play:
 
+- A circle shows where you are. Unknown places stay hidden; places next to a known one show up as **?**.
 - Places live in `state.json` → `map.nodes` (position, type, danger, `discovered`, `visited`), roads in `map.edges`.
-- Unknown places stay hidden; places next to a known one show up as **?**.
-- With the WebUI running the map is a picture (`/map.svg`), otherwise an emoji grid. Either way it stays in the chat.
-- Travel buttons list every known place you can reach over known roads, with the tick cost.
+- With the WebUI running the map is a picture (`/map.svg`), otherwise an emoji map with a list of places.
+- **It is only for orientation.** There are no travel buttons, so nobody can slip out of a dangerous scene through the map.
 
-### 🚶 Travel rules
+### 🚶 Going somewhere
 
-- **The player character is never moved automatically**: not by the GM, not by the heartbeat, not by events.
-- Each leg of a route costs **2 ticks on foot, 1 tick by vehicle**.
-- Every leg gets a **travel roll** (2d6; dangerous areas and walking make events likelier). Something may happen: ambush, checkpoint,
-  gang turf, drone scan, accident, a street contact or a lucky find.
-- An event **interrupts the trip**: you are stuck on the road or at a place in between. You go on only if you choose to.
+- You travel **in the story**: pick a button or type where you want to go. With a threat around, the GM has to roll first;
+  a failure stops you on the way or has its price.
+- With every scene the GM states where you are at its end (`AT:`). The script then moves the circle, the status line and the clock:
+  **2 ticks per road on foot, 1 tick by vehicle** (1 tick = 30 minutes). A new place the story leads to appears on the map.
+- **The player character is never moved automatically**: not by the heartbeat, not by events.
 
 ---
 
@@ -259,6 +291,28 @@ Each scene takes a few seconds to load before it plays, the first one a bit long
 > **Exclude your browser from battery optimisation** (Android: *Settings → Apps → [Browser] → Battery → "Unrestricted"*).
 > Otherwise Android may stop the browser in the background and narration stops mid-scene.
 > The same applies to the Kai app if heartbeat events stop arriving.
+
+### 🐢 The model thinks forever
+
+The game needs no reasoning ("thinking"): the scripts do the rules and print the exact next command. Kai 3.3.0 has no switch for it, so the
+soul and the output of every turn tell the model to act at once. That is a request, not a switch: some models think anyway. If a model still
+broods or tries out arguments, stop it and take another one (see *Models that worked well*); don't let a router pick a random model.
+
+### 🧯 The story goes on in the chat, but the WebUI shows an old scene
+
+No voice and no picture either? Then the GM wrote the scene into the chat itself instead of running the game's commands, and nothing
+of it was saved. The line above the scene in the WebUI tells when the last real one came in.
+
+1. Press the next button in the chat. It carries the command, and the GM is told to make up for what it missed.
+2. If it happens again: open a **new chat** in Kai and write "continue". The game goes on from the last saved scene.
+
+**Start a new chat and write "continue" whenever you come back to the game:** after Kai was closed or restarted, and after you opened
+another chat in Kai (tapping a heartbeat message does that too). Kai (3.3.0) keeps the text of a chat, but not the commands the GM ran in it.
+The model then sees only finished HUDs, copies them and makes up scenes; Gemini may refuse such a chat altogether, and another
+configured service answers instead (*"Answered by …"* below the message). After a restart the HUD and the WebUI remind you until the
+next scene is saved. Every saved scene is still there, and a short new chat also answers faster.
+
+Check that *Dynamic UI* is off (Kai's settings, tab *General*).
 
 ### 🗣️ Speaker tags
 
@@ -330,16 +384,15 @@ Other languages than German and English: use Edge, Azure, Gemini or ElevenLabs.
 
 ---
 
-## 🖼️ Pictures: portraits & backdrops
+## 🖼️ Pictures: one per place
 
 Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and pick an engine.
 
-- **Portraits:** every character that speaks gets a portrait, painted **once** and reused.
-  The GM describes a new character once (`--look "Mira=young woman, silver undercut, red jacket"`).
-- **Backdrops:** every place gets a picture the first time you are there, also painted once (`--place-look "…"`).
+- **A picture is only painted when you reach a place on the map for the first time.** It is stored and shown again whenever you come
+  back. While you stay somewhere, and for side streets or the way in between, there is none: that keeps the turns fast.
+- The GM may describe a new place (`PLACE: smoky bar, neon signs`), otherwise its name and kind are used.
 - Descriptions are stored in `/root/rpg_save/visuals.json`, pictures in `/root/rpg_save/images/`.
-  A background worker paints one picture at a time and retries busy providers. On a character's very first line the
-  portrait may still be missing (initials are shown); it is there on the next turn.
+  A background worker paints them and retries busy providers.
 
 | Engine | Cost | Key | Notes |
 |---|---|---|---|
@@ -359,23 +412,28 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 🧩 For developers
 
-- **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`LOG:`/`LOOK:`/`PLACE:`/`ALERT:`/`TAB:` lines from stdin,
-  writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
-  A HUD shows one area; menus: `python3 /root/rpg/hud.py --tab inventory`, back to the last scene: `--tab action`.
+- **Turn:** `turn.py` reads the scene plus `ACTIONS:`/`DO:`/`LOG:`/`AT:`/`PLACE:`/`ALERT:` lines from stdin, runs the `DO:` line
+  through `engine.py`, writes the scene for the WebUI and the log, and calls `hud.py`, which builds the whole HUD from `state.json`.
+  The same call twice changes nothing twice; if the GM only corrects its text, the `DO:` line is not booked again.
+- **The model copies every HUD** a script prints, and that typing is most of the waiting time. `dump()` therefore prints the shortest
+  spelling Kai's parser accepts, lists show the newest entries (`--all` has the rest), and several choices
+  become one dropdown. `tests/kai_ui.py` is a port of that parser: the tests read every HUD the way the phone does.
+- **Pages on demand:** `python3 /root/rpg/hud.py --tab character` (with the inventory), `--tab map`, `--tab settings`, `--tab inventory --all`; back to the last scene: `--tab action`.
 - **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
-  makes the model invent the rest. `fitted_hud()` keeps every block below that: full lists fold into dropdowns first.
-- **Buttons** carry `action` (event), `run` (the exact command) and `gm` (one line on what comes next). Menu buttons run one command
-  that prints the finished menu. Story buttons end with `engine.py act "<choice>"`: it prints where things stand and the next
-  steps including the `turn.py` template. Models run an exact command far more reliably than they follow a reminder. If a turn
-  never reached `turn.py`, the next `act` tells the GM.
-  Areas: ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests · 🗺️ Map · ⚙️ Settings.
-  Extra values from extended rule sets show up automatically under Character.
+  makes the model invent the rest. `fitted_hud()` keeps every block below that.
+- **Buttons** carry `run` (the exact command) and `gm` (what to do with it, in full: "run it, …, answer ONLY with the kai-ui block …").
+  Story buttons run `engine.py act --pick "<choice>"`, items `act --use`: it prints the story so far, where
+  things stand and the next steps including the `turn.py` template. **Do not shorten either half:** a reminder without a command
+  made Gemini write scene and HUD itself, and a bare "story turn" relies on a soul that may be an old one. Cost: about one second per turn.
+- **Skipped turns:** `act` tells the GM when the last action never reached `turn.py`, and when a pressed button belongs to no saved
+  scene. `latest_scene.json` also remembers the process number of the Kai app (`rpgpaths.app_run()`), so HUD and WebUI notice a restart.
+- Extra values from extended rule sets show up automatically under Character.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
 - **Texts:** every player-facing text is in `lang/en.json` and `lang/de.json`; the WebUI page is `webui.html` with `{{keys}}`.
 - **Prompts:** `prompts/soul.txt` (about 2 KB, story and turn flow), `prompts/heartbeat.md` (under 1 KB),
   `prompts/gm_handbook.md` (reference the GM reads only when needed: commands, buttons, new game).
 - **Tests:** `python3 -m unittest discover -s tests`.
-- **Branches:** bigger changes go to `dev` first and reach `master` after testing.
+- **Branches:** development happens on `master`; a build that has proven itself goes to `stable`.
 
 ---
 
@@ -389,7 +447,8 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 📸 Screenshots
 
-Taken in Kai's normal chat with Gemini 3.5 Flash Lite as GM (German game language).
+Taken in Kai's normal chat with Gemini 3.5 Flash Lite as GM (German game language). They show an earlier version: portraits are gone;
+character, inventory and map have pages of their own.
 
 <p align="center"><img src="screenshots/visual_novel.jpg" width="350" alt="Visual novel: narrator text and a dialogue card with the speaker's portrait"><br><em>Visual novel: narrator text and a dialogue card with the speaker's portrait</em></p>
 <p align="center"><img src="screenshots/storyflow.jpg" width="350" alt="A turn in the chat: place picture, narrator, the player's own line on the right"><br><em>A turn in the chat: place picture, narrator, the player's own line on the right</em></p>
