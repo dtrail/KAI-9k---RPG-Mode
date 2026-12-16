@@ -8,6 +8,8 @@
   "tab_character": "🧬 Character",
   "tab_inventory": "🎒 Inventory",
   "tab_quests": "📜 Quests",
+  "tab_sheet": "🧬 Character & inventory",
+  "chance_hint": "Chance on the buttons: 🟢 good · 🟡 open · 🔴 risky",
   "tab_map": "🗺️ Map",
   "tab_settings": "⚙️ Settings",
   "slot_head": "Head",

@@ -6,7 +6,7 @@
 | Start of every story turn | `act "<what the player does>"` (story so far, where things stand, waiting events, next steps) |
 | The player uses an item | `act --use "<item>"` (starts the turn and does it) |
 | Only look up where things stand | `status` |
-| Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard). The HUD shows every roll above the scene by itself: no numbers in the text, they would be voiced |
+| Risky action the script has not rolled yet | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard). The HUD shows every roll above the scene by itself: no numbers in the text, they would be voiced |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
 | Player is hit | `damage <dice>` (`--ap` ignores armor) |
 | Healing | `heal <dice>` · stimpack: `item use "Stimpack"` heals by itself |
@@ -29,7 +29,7 @@ python3 /root/rpg/turn.py <<'EOF'
 [Narrator]: Rain drums on the window.
 [Mira|f|calm, mocking]: "You're late, runner."
 [Narrator]: She slides a chip across the table.
-ACTIONS: Take the chip | Ask about the job | Leave
+ACTIONS: Take the chip | Haggle for more [Persuasion 13] | Leave
 DO: item add "Data chip" | contact "Mira" "offers a job in the Dataflow bar"
 LOG: Met Mira in the Dataflow bar, she offers a job.
 AT: Dataflow bar
@@ -39,7 +39,9 @@ EOF
 ```
 - Speaker tags: `[Narrator]:` for narration, `[Name|m or f|style]:` the first time a character speaks, later `[Name]:`.
   After each spoken line go back to `[Narrator]:`. The player sees "Narrator:" and names, never the tags; the WebUI voices every speaker.
-- ACTIONS: 2–4 concrete options of 2–6 words. The player can always type a free action too.
+- ACTIONS: 2–4 concrete options of 2–6 words. The player can always type a free action too. Behind every option that could fail put
+  the check: `[<skill> <DV>]`, in a fight `[attack <DV>]`. The button then shows the chance roughly (🟢 🟡 🔴), worked out from the
+  character, and `act` rolls when it is pressed: `ROLLED` stands in its output, that result counts. Mix safe and risky options.
 - DO: what this scene changes, engine commands separated by `|`: damage, heal, credits, item, equip, quest, contact,
   condition, xp, luck, discover. They run before the HUD is made, so it already shows the new numbers.
   What you ran as a command of its own in this turn is not repeated here. `DO failed` / `DO skipped` in the output = that one
@@ -54,9 +56,9 @@ EOF
 - Answer with exactly the kai-ui block turn.py prints. A `GM NOTE` on stderr is a reminder: still answer with the block.
 - No heredoc possible: write the same text to /tmp/turn.txt and run `python3 /root/rpg/turn.py /tmp/turn.txt`.
 - Waiting events (heartbeat) show up in this HUD once and are cleared afterwards.
-- Every HUD carries the story and all tabs; the player switches them without you. `hud.py` without a new scene shows the last one again:
-  `python3 /root/rpg/hud.py --tab <action|character|inventory|quests>` opens that tab first. Pages of their own: `--tab map`,
-  `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests> --all`.
+- Every HUD carries the story and the quests; the player switches them without you. `hud.py` without a new scene shows the last one again:
+  `python3 /root/rpg/hud.py --tab <action|quests>` opens that tab first. Pages of their own: `--tab character` (with the inventory),
+  `--tab map`, `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests> --all`.
 
 ## Buttons
 They arrive as `Responded with: run: <command>, gm: <what to do with it>, …`. Run exactly that command first, every time, then:

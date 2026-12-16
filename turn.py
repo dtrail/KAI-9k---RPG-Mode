@@ -4,14 +4,15 @@
     [Narrator]: Rain drums on the window. The datapad blinks.
     [Mira|f|calm, mocking]: "You're late, runner."
     [Narrator]: She slides a chip across the table.
-    ACTIONS: Take the chip | Ask about the job | Leave
+    ACTIONS: Take the chip | Haggle for more [Persuasion 13] | Leave
     DO: contact "Mira" "offers a job in the Dataflow bar" | item add "Data chip"
     LOG: Met Mira in the Dataflow bar, she offers a job.
     AT: Dataflow bar
     PLACE: smoky bar, neon signs, rain on the windows
     EOF
 
-Lines starting with ACTIONS:, DO:, LOG:, AT:, PLACE: or ALERT: (Title|Text|success) are instructions
+Lines starting with ACTIONS:, DO:, LOG:, AT:, PLACE: or ALERT: (Title|Text|success) are instructions.
+[<skill> <DV>] behind an option: the button shows the chance, the script rolls when it is pressed.
 (LOOK: and TAB: from older souls are ignored); everything else is the scene. AT is where the player is at the end of the
 scene: it moves the circle on the map. PLACE describes a new place in English for its picture, painted once on arrival. The script runs the engine commands
 in DO (so the HUD already shows the new numbers), stores the scene for the WebUI (voices), writes LOG to the story
@@ -67,6 +68,19 @@ def slug(label):
     return s[:40] or "action"
 
 
+CHECK_RE = re.compile(r"\s*[\[(]([^\[\]()]+)[\])]\W*$")
+
+
+def option(label):
+    """'Hack the drone [Hacking 13]' -> {"label": "Hack the drone", "event": …, "check": ["Hacking", 13]}."""
+    import engine
+    m = CHECK_RE.search(label)
+    check = engine.option_check(m[1]) if m else None
+    if check or m and "<" in m[1]:  # "[<skill> <DV>]": copied from the template
+        label = label[:m.start()].strip()
+    return {"label": label, "event": slug(label)} | ({"check": check} if check else {})
+
+
 def build_args(scene, opts):
     argv = []
     if scene:
@@ -76,7 +90,7 @@ def build_args(scene, opts):
     labels = [x.strip() for line in opts["ACTIONS"] for x in line.split("|") if x.strip()]
     if labels:
         import json
-        argv += ["--actions", json.dumps([{"label": x, "event": slug(x)} for x in labels[:4]], ensure_ascii=False)]
+        argv += ["--actions", json.dumps([option(x) for x in labels[:4]], ensure_ascii=False)]
     # --name=value: a text like "-3HP|Hit|error" would otherwise be read as an option and end the turn
     argv += [f"--place-look={x}" for x in opts["PLACE"][-1:]] + [f"--alert={x}" for x in opts["ALERT"]]
     return argv

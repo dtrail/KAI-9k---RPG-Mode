@@ -220,6 +220,41 @@ def _hurt(p):
     return 0 < _int(p.get("hp")) <= _int(p.get("max_hp")) // 3
 
 
+def boni(p, kind, sid):
+    """What is added to 2d6 -> (attribute, its value, skill level, gear bonus, [tools], -1 when badly hurt)."""
+    stat = sid if kind == "stat" else load_skills()[sid]["stat"]
+    gear, tools = gear_bonus(p, sid) if kind == "skill" else (0, [])
+    return (stat, _int((p.get("stats") or {}).get(stat)), _int((p.get("skills") or {}).get(sid)) if kind == "skill" else 0,
+            gear, tools, -1 if _hurt(p) else 0)
+
+
+def weapon_at_hand(p):
+    """-> (weapon in the hand or None, the skill it needs)."""
+    name = (p.get("equipped") or {}).get("weapon")
+    w = _find_item(p, str(name)) if name else None
+    return w, (w or {}).get("skill") or "Melee"
+
+
+def chance(p, name, dv):
+    """How likely a check succeeds -> (skill or attribute, 0-1). "attack" = with the weapon at hand."""
+    kind, sid = resolve(weapon_at_hand(p)[1] if name == "attack" else name)
+    _, attr, lvl, gear, _, hurt = boni(p, kind, sid)
+    need = dv - attr - lvl - gear - hurt
+    return sid, sum(a == b == 6 or a + b > 2 and a + b >= need for a in range(1, 7) for b in range(1, 7)) / 36
+
+
+def option_check(text):
+    """'Hacking 13' at the end of an option -> ["Hacking", 13], None if it names no skill."""
+    words = re.sub(r"[^\w\s]+|\b(?:DV|SG|check|probe)\b", " ", text, flags=re.I).split()
+    dv = next((int(w) for w in words if w.isdigit()), 13)
+    names = [w for w in words if not w.isdigit()]
+    for name in [" ".join(names)] + names:
+        sid = "attack" if name.lower() in ("attack", "angriff", "angreifen") else resolve(name)[1]
+        if sid:
+            return [sid, min(20, max(8, dv))]
+    return None
+
+
 def check(name, dv=None, mod=0, quiet=False):
     state, p = _need_char()
     kind, sid = resolve(name)
@@ -229,11 +264,11 @@ def check(name, dv=None, mod=0, quiet=False):
     if _int(p.get("hp")) <= 0:
         print(f"{p.get('name')} is DOWN (0 HP) and cannot act. Heal first.")
         return None
-    stat = sid if kind == "stat" else load_skills()[sid]["stat"]
-    attr = _int((p.get("stats") or {}).get(stat))
-    lvl = _int((p.get("skills") or {}).get(sid)) if kind == "skill" else 0
-    gear, tools = gear_bonus(p, sid) if kind == "skill" else (0, [])
-    hurt = -1 if _hurt(p) else 0
+    turn = rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
+    if turn.get("rolled_for") == sid and not quiet:  # a second roll until it fits would make the chance on the button a lie
+        print(f"ALREADY ROLLED for this action, this result counts: {turn.get('result')}")
+        return None
+    stat, attr, lvl, gear, tools, hurt = boni(p, kind, sid)
     d1, d2 = random.randint(1, 6), random.randint(1, 6)
     total = d1 + d2 + attr + lvl + gear + hurt + mod
     parts = [f"{stat} {attr:+d}"] + ([f"skill {lvl}"] if kind == "skill" else []) \
@@ -284,8 +319,7 @@ def _find_item(p, name):
 
 def attack(weapon=None, dv=13):
     state, p = _need_char()
-    eq = p.get("equipped") or {}
-    w = _find_item(p, weapon) if weapon else (_find_item(p, eq["weapon"]) if eq.get("weapon") else None)
+    w = _find_item(p, weapon) if weapon else weapon_at_hand(p)[0]
     if weapon and not w:
         print(f"No weapon '{weapon}' in the inventory.")
         return
@@ -356,6 +390,10 @@ def luck(arg=None):
         return
     lk["cur"] = _int(lk["cur"]) - 1
     save_state(state)
+    turn = rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
+    if turn.pop("rolled_for", None):  # the roll of a button may be repeated now
+        turn.pop("result", None)
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, turn)
     print(f"Luck spent ({lk['cur']}/{lk.get('max', LUCK_MAX)} left): reroll the last check with engine.py check.")
 
 
@@ -674,20 +712,23 @@ def add_event(text):
     print(f"EVENT WAITING: {text.strip()}\nPush notification: {text.strip()} ({i18n.t('back_to_game')})")
 
 
-def next_steps():
+def next_steps(result=""):
+    first = (f"ROLLED for this action: {result}\n   Tell exactly this outcome, do not roll again."
+             if result else """Could the player's action fail (hack, sneak, fight, flee, climb, lie, search under pressure, leave or travel while someone threatens or hunts the player)? Roll FIRST: python3 /root/rpg/engine.py check <skill> <DV>, a fight: engine.py attack. The HUD shows the roll. Nothing at risk: go to 2.""")
     known, unknown = places(load_state() or {})
     return f"""NO THINKING / REASONING: act at once. These commands are complete and tested, no other arguments, no look into the code.
 NOW, in this order:
-1. Could the action fail (hack, sneak, fight, flee, climb, lie, search under pressure, leave or travel while someone threatens or hunts the player)? Roll FIRST: python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>, a fight: engine.py attack. Skills: {", ".join(load_skills())}. The HUD shows the roll. Nothing at risk: go to 2.
+1. {first}
 2. Write the next scene INTO this command and run it. Only this shows, saves and voices the scene:
 python3 /root/rpg/turn.py <<'EOF'
 [Narrator]: <what happens, 2-3 short paragraphs in {i18n.name(i18n.current())}>
 [<Name>|<m or f>|<tone>]: "<spoken line>"
 AT: <where the player is at the end of this scene>
-ACTIONS: <option, 2-6 words> | <option> | <option>
+ACTIONS: <option, 2-6 words> | <option that could fail> [<skill> <DV>] | <option>
 DO: <what this scene changes>
 LOG: <one sentence>
 EOF
+[<skill> <DV>] behind every option that could fail, e.g. [Hacking 13]: the player sees the chance on the button, the script rolls when it is pressed. DV 10 easy, 13 normal, 15 hard, 18 very hard. Skills: {", ".join(load_skills())}; a fight: [attack 13].
 AT = {" or ".join(known) or "the name of the place"}, copied exactly, if the player is there at the end{f"; not found yet, only if the story leads there: {' or '.join(unknown)}" if unknown else ""}. Anywhere else: a short name of your own. Only AT moves the player, on the map and in the status line.
 DO = engine commands separated by |, e.g. damage 1d6 | credits -50 | item add "Keycard" | quest add "<title>" "<goal>" | quest done "<title>" | contact "<name>" "<who, what they want>" | condition add "<wound or trouble>" | xp 1
 Only DO is remembered: a wound, money, an item, a job or a new person that stands only in the text is lost. Nothing changed: leave DO out.
@@ -732,7 +773,8 @@ def act(args):
         return print(f"NOT DONE: put what the player chose (it stands in their message) after act {how} and run it again.")
     text = f"use {what}" if how else "" if PLACEHOLDER.fullmatch(what) else what
     now, last = time.time(), rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
-    again = last.get("action") == text and now - _int(last.get("at")) < 180  # the same call repeated
+    again = last.get("action") == text and (now - _int(last.get("at")) < 180 or bool(last.get("result")))  # the same call repeated
+    option = {} if how or again else button(text, picked)
     if last and not again:
         print(f"MISSED TURN: after the last action ({last.get('action') or 'typed by the player'}) no new scene went "
               "through turn.py: nothing of it was saved or voiced. Put what happened there into DO and LOG as well.")
@@ -752,9 +794,10 @@ def act(args):
         print("Result, already in the save (leave it out of DO):")
         if booked(["item", "use", what]):
             remember_done(["item", "use", what])
+    result = last.get("result") if again else roll_for(option) if option.get("check") else ""
     recap()
     status(most=12)
-    print(next_steps())
+    print(next_steps(result))
 
 
 def offered(label):
@@ -767,6 +810,28 @@ def offered(label):
     known = [scene["after"]] + [a.get("label") if isinstance(a, dict) else a for a in scene.get("actions") or []]
     plain = [re.sub(r"\W+", "", str(x)).lower() for x in [label] + known]  # the GM may change quotes or dots
     return bool(difflib.get_close_matches(plain[0], plain[1:], 1, 0.75))
+
+
+def button(text, loose):
+    """The option of the last scene the player took (loose = the GM may have changed quotes or dots) or {}."""
+    import difflib
+    def plain(x): return re.sub(r"\W+", "", str(x)).lower()
+    options = {plain(a.get("label")): a for a in rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("actions") or [] if isinstance(a, dict)}
+    best = difflib.get_close_matches(plain(text), options, 1, 0.75 if loose else 1.0)
+    return options[best[0]] if best and plain(text) else {}
+
+
+def roll_for(option):
+    """The button named its check, so the script rolls: one command less, and the GM can't forget it -> the result."""
+    name, dv = option["check"]
+    if name == weapon_at_hand(_need_char()[1])[1]:  # [Shooting 13] with a gun in the hand: the damage belongs to it
+        name = "attack"
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        attack(dv=dv) if name == "attack" else check(name, dv)
+    result, turn = " ".join(out.getvalue().split()), rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
+    if turn.get("rolls"):
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, turn | {"result": result, "rolled_for": turn["rolls"][0]["on"]})
+    return result
 
 
 def remember_done(args):

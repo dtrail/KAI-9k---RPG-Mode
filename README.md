@@ -144,7 +144,9 @@ budget, which a few evenings of play use up. Exact free limits change often; che
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
-2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`. The HUD shows the roll above the scene (skill, dice, bonuses, needed
+2. Options that can fail show your chance on the button: *Hack the drone · 🟡 Hacking* (🟢 good, 🟡 open, 🔴 risky). The GM only names
+   skill and difficulty when it writes the option (`[Hacking 13]`); the script works out the chance from your character and rolls when
+   you press it. For actions you type yourself the GM rolls: `engine.py check <skill> <DV>`. The HUD shows the roll above the scene (skill, dice, bonuses, needed
    number, result). The dice come from the script, not from the model, and are never voiced.
 3. The GM writes the scene with speaker tags and passes it to **one command**:
    ```
@@ -164,9 +166,9 @@ budget, which a few evenings of play use up. Exact free limits change often; che
    - every spoken line as a quote with the speaker's name,
    - then the actions and the free-action field.
 
-   The tabs ⚡ Action · 🧬 Character · 🎒 Inventory · 📜 Quests come with every answer: switch between them as often as
-   you like, without waiting. Only *🗺️ Map*, *⚙️ Settings* and the complete lists (*Show all*, *Upgrade*, *Equip*) are fetched on demand,
-   because Kai has to ask the model for them; *↩ Back to the scene* leads back.
+   The tabs ⚡ Action and 📜 Quests come with every answer. *🧬 Character & inventory* opens both on one page, with the options of the
+   scene below them, so you can compare and choose right there. That page, *🗺️ Map*, *⚙️ Settings* and the complete lists (*Show all*,
+   *Upgrade*, *Equip*) are fetched on demand, because Kai has to ask the model for them; *↩ Back to the scene* leads back.
 5. The WebUI voices exactly that scene; the story log is written automatically.
 
 If the GM forgets the scene text or reuses the old one, the scripts remind it (`GM NOTE`), and an old scene is never voiced twice.
@@ -421,7 +423,7 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 - **The model copies every HUD** a script prints, and that typing is most of the waiting time. `dump()` therefore prints the shortest
   spelling Kai's parser accepts, lists show the newest entries (`--all` has the rest), and several choices
   become one dropdown. `tests/kai_ui.py` is a port of that parser: the tests read every HUD the way the phone does.
-- **Pages on demand:** `python3 /root/rpg/hud.py --tab settings`, `--tab inventory --all`; back to the last scene: `--tab action`.
+- **Pages on demand:** `python3 /root/rpg/hud.py --tab character` (with the inventory), `--tab map`, `--tab settings`, `--tab inventory --all`; back to the last scene: `--tab action`.
 - **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
   makes the model invent the rest. `fitted_hud()` keeps every block below that.
 - **Buttons** carry `run` (the exact command) and `gm` (what to do with it, in full: "run it, …, answer ONLY with the kai-ui block …").
@@ -450,8 +452,8 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 
 ## 📸 Screenshots
 
-Taken in Kai's normal chat with Gemini 3.5 Flash Lite as GM (German game language). They show an earlier version: portraits are gone,
-and the map has a page of its own.
+Taken in Kai's normal chat with Gemini 3.5 Flash Lite as GM (German game language). They show an earlier version: portraits are gone;
+character, inventory and map have pages of their own.
 
 <p align="center"><img src="screenshots/visual_novel.jpg" width="350" alt="Visual novel: narrator text and a dialogue card with the speaker's portrait"><br><em>Visual novel: narrator text and a dialogue card with the speaker's portrait</em></p>
 <p align="center"><img src="screenshots/storyflow.jpg" width="350" alt="A turn in the chat: place picture, narrator, the player's own line on the right"><br><em>A turn in the chat: place picture, narrator, the player's own line on the right</em></p>

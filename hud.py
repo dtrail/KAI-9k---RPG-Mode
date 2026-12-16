@@ -49,8 +49,9 @@ import savecheck  # noqa: E402
 import rpgpaths  # noqa: E402
 import scene_tags  # noqa: E402
 
-LOCAL_TABS = ["action", "character", "inventory", "quests"]  # in every HUD; Kai switches them without the model
-TAB_KEYS = LOCAL_TABS + ["map", "settings"]
+LOCAL_TABS = ["action", "quests"]  # in every HUD; Kai switches them without the model
+SHEET = ["character", "inventory"]  # one page on demand with these two tabs
+TAB_KEYS = LOCAL_TABS + SHEET + ["map", "settings"]
 TAB_ALIASES = {"aktion": "action", "charakter": "character", "inventar": "inventory", "karte": "map",
                "audio": "settings", "tts": "settings", "einstellungen": "settings"}
 SLOT_KEYS = {"armor": "slot_armor", "head": "slot_head", "body": "slot_body", "torso": "slot_body", "hands": "slot_hands",
@@ -477,6 +478,26 @@ def vn_blocks(narration):
     return out
 
 
+def chance_mark(v, check):
+    """The chance of an option, roughly: the player should weigh things up, not calculate."""
+    import engine
+    sid, p = engine.chance(v["state"]["player"], *check)
+    return f" · {'🟢' if p >= 0.7 else '🟡' if p >= 0.35 else '🔴'} {t('stat_' + sid) if sid in engine.STATS else engine.skill_label(sid)}"
+
+
+def story_buttons(v, actions):
+    out = []
+    for i, a in enumerate(actions or []):
+        label = str(a.get("label") or a.get("event") or "?") if isinstance(a, dict) else str(a)
+        try:
+            mark = chance_mark(v, a["check"]) if isinstance(a, dict) and a.get("check") else ""
+        except Exception:  # an odd save costs the hint, never the button
+            mark = ""
+        out.append(button(label + mark, "filled" if i == 0 else "tonal" if i == 1 else "outlined",
+                          {"run": f"{ENGINE}act --pick {arg(label)}", "gm": STORY}))
+    return out
+
+
 MAX_ROLLS = 4
 
 
@@ -510,9 +531,7 @@ def tab_action(v, scene, actions, narration, picture=None, rolls=()):
         ch.extend(vn_blocks(narration))
     if scene:
         ch.append(text(scene, "body", bold=bool(narration)))
-    for i, a in enumerate(actions):
-        label = str(a.get("label") or a.get("event") or "?") if isinstance(a, dict) else str(a)
-        ch.append(act_button(label, "filled" if i == 0 else "tonal" if i == 1 else "outlined", "--pick " + arg(label)))
+    ch += story_buttons(v, actions)
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
                "placeholder": t("free_action_hint", name=v["name"])})
     ch.append(act_button(t("do_it"), "filled", "", ["free_action"]))
@@ -568,8 +587,9 @@ def lite_character(v):
         if lvl < engine.SKILL_MAX and xp > lvl:
             ups.append((t("upgrade_to", skill=name, lvl=lvl + 1, cost=lvl + 1), sid))
     ch.append({"type": "table", "headers": [f"{t('h_skill')} ({t('h_level')})", t("h_roll")], "rows": rows})
-    if v["alone"]:
-        return ch + [text(t("sheet_hint"), "caption", color="secondary")] + each_button(v, ups, "upgrade", "character")
+    ch.append(text(t("sheet_hint"), "caption", color="secondary"))
+    if v["alone"] or len(ups) <= 3:
+        return ch + each_button(v, ups, "upgrade", "character")
     if ups:  # seldom needed: in the tab only the way there
         v["more"] = f"{t('upgrade')} ({xp} XP)"
     return ch
@@ -607,7 +627,7 @@ def tab_inventory(v):
     use, wear = ([(f"{label}: {n}", n, n) for n in dict.fromkeys(str(n) for n, _, k in items[::-1] if k == kind)
                   if n not in worn] for kind, label in (("use", t("use")), ("equip", t("equip"))))  # newest first
     ch += choices(v, "inv_use", use, t("use"), "act --use")
-    if v["alone"]:
+    if v["alone"] or len(wear) <= 3:
         ch += each_button(v, wear, "equip", "inventory")
     elif wear:  # seldom needed: in the tab only the way there
         v["more"] = " · ".join(x for x in (v["more"], t("equip")) if x)
@@ -773,7 +793,8 @@ MAX_EVENTS = 5
 
 
 def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, picture=None, size=SIZES[0], alone=False, rolls=()):
-    """Status and alerts, below them all tabs (or `alone`: one area with the way back to the story)."""
+    """Status and alerts, below them the story and the quests, or character and inventory with the choices of the scene
+    (so nobody has to go back first), or `alone`: one area with the way back."""
     v, area = view(st), area_key(tab)
     v["alone"], (v["most"], v["chars"]) = alone, size
     build = {"action": lambda v: tab_action(v, scene, actions or [], narration, picture, rolls),
@@ -798,14 +819,20 @@ def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, pic
         root.append(text(t("more_entries", n=len(events) - MAX_EVENTS), "caption", color="secondary"))
     root += [alert(clip(fmt(ev), 300), t("bg_event"), "warning") for ev in events[-MAX_EVENTS:]]
     root += [{**a, "message": clip(a.get("message", ""), 500)} for a in alerts]
+    def tabs(keys):
+        n = {"type": "tabs", "tabs": [{"label": t("tab_" + k), "children": content(k)} for k in keys]}
+        return n | ({"selectedIndex": keys.index(area)} if keys.index(area) else {})
+
     if alone:
         root += [text(t("tab_" + area), "headline"), *content(area), {"type": "divider"},
                  menu_button(t("back_to_scene"), "action", variant="filled")]
+    elif area in SHEET:
+        choice = story_buttons(v, actions)
+        root += [tabs(SHEET)] + ([text(t("chance_hint"), "caption", color="secondary")] + choice if choice else []) + [
+            menu_button(t("back_to_scene"), "action", variant="text")]
     else:
-        tabs = {"type": "tabs", "tabs": [{"label": t("tab_" + k), "children": content(k)} for k in LOCAL_TABS]}
-        if area != "action":
-            tabs["selectedIndex"] = LOCAL_TABS.index(area)
-        root += [tabs] + [menu_button(t("tab_" + k), k, variant="text") for k in TAB_KEYS[len(LOCAL_TABS):]]
+        root += [tabs(LOCAL_TABS)] + [menu_button(t(label), k, variant="text") for label, k in (
+            ("tab_sheet", "character"), ("tab_map", "map"), ("tab_settings", "settings"))]
     return {"type": "column", "children": root}
 
 
@@ -906,7 +933,7 @@ def main(argv=None):
 
     narration, fresh = a.narration, bool(a.narration or a.narration_file or a.scene or actions)
     area = "action" if fresh else area_key(a.tab)  # a new scene is always shown
-    alone = area not in LOCAL_TABS or a.all and area != "action"
+    alone = area not in LOCAL_TABS + SHEET or a.all and area != "action"
     try:
         if a.narration_file:
             if a.narration_file == "-":
@@ -931,7 +958,7 @@ def main(argv=None):
     picture, image_err = None, None
     try:
         remember_look(a.place_look, st)
-        if not alone and rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("arrived"):
+        if area in LOCAL_TABS and not alone and rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("arrived"):
             urls, image_err = request_visuals([x for x in [location_item(st)] if x])
             picture = next(iter(urls.values()), None)
     except Exception as e:  # pictures are optional: never let them break the HUD
