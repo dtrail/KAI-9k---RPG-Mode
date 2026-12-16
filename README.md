@@ -128,7 +128,8 @@ budget, which a few evenings of play use up. Exact free limits change often; che
 ## ▶️ How a turn works
 
 1. You press an action button or type a free action in the HUD.
-2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`.
+2. If it's risky, the GM rolls: `engine.py check <skill> <DV>`. The HUD shows the roll above the scene (skill, dice, bonuses, needed
+   number, result). The dice come from the script, not from the model, and are never voiced.
 3. The GM writes the scene with speaker tags and passes it to **one command**:
    ```
    python3 /root/rpg/turn.py <<'EOF'
@@ -278,6 +279,12 @@ Each scene takes a few seconds to load before it plays, the first one a bit long
 > **Exclude your browser from battery optimisation** (Android: *Settings → Apps → [Browser] → Battery → "Unrestricted"*).
 > Otherwise Android may stop the browser in the background and narration stops mid-scene.
 > The same applies to the Kai app if heartbeat events stop arriving.
+
+### 🐢 The model thinks forever
+
+The game needs no reasoning ("thinking"): the scripts do the rules and print the exact next command. Kai 3.3.0 has no switch for it, so the
+soul and the output of every turn tell the model to act at once. That is a request, not a switch: some models think anyway. If a model still
+broods or tries out arguments, stop it and take another one (see *Models that worked well*); don't let a router pick a random model.
 
 ### 🧯 The story goes on in the chat, but the WebUI shows an old scene
 

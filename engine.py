@@ -253,8 +253,20 @@ def check(name, dv=None, mod=0, quiet=False):
         verdict, ok = f"FAILURE vs DV {dv} ({total - dv}): fail forward – it goes wrong or succeeds at a cost", False
     if not quiet:
         luck = (p.get("luck") or {}).get("cur", 0)
-        print(f"{head} → {verdict}" + (f". Luck left: {luck} (engine.py luck = reroll)" if ok is False and luck else ""))
+        remember_roll({"on": sid, "dice": [d1, d2], "stat": stat, "attr": attr, "level": lvl, "gear": [gear, ", ".join(map(str, tools))],
+                       "hurt": hurt, "mod": mod, "total": total, "dv": dv, "ok": ok, "crit": crit})
+        print(f"{head} → {verdict}" + (f". Luck left: {luck} (engine.py luck = reroll)" if ok is False and luck else "")
+              + "\nThe HUD shows the player this roll by itself: tell only what happens, no numbers in the scene.")
     return ok, total, crit
+
+
+def remember_roll(entry):
+    """What was rolled belongs to the scene of this turn: the HUD shows it above the text, the voices never read it."""
+    turn, last = (rpgpaths.load_json(f) for f in (rpgpaths.OPEN_TURN_PATH, rpgpaths.LATEST_SCENE_PATH))
+    if isinstance(turn, dict):
+        rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, turn | {"rolls": (turn.get("rolls") or []) + [entry]})
+    elif isinstance(last, dict):  # the GM skipped `act`: kept for the next scene
+        rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, last | {"late_rolls": (last.get("late_rolls") or []) + [entry]})
 
 
 # --------------------------------------------------------------------------
@@ -289,6 +301,8 @@ def attack(weapon=None, dv=13):
         if crit == "crit":
             bonus, btxt = roll("1d6")
             extra = f" + critical {btxt} = {total + bonus}"
+            total += bonus
+        remember_roll({"hit": (w or {}).get("name") or "", "damage": total})
         print(f"HIT with {(w or {}).get('name', 'bare hands')}: damage {txt}{extra}. Describe the effect on the target "
               "(a normal enemy drops after about 2 hits, a tough one after 3-4).")
     else:
@@ -660,8 +674,9 @@ def add_event(text):
 
 
 def next_steps():
-    return f"""NOW, in this order:
-1. Risky? python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>, a fight: engine.py attack. Not risky: go to 2.
+    return f"""NO THINKING / REASONING: act at once. These commands are complete and tested, no other arguments, no look into the code.
+NOW, in this order:
+1. Could the action fail (hack, sneak, fight, flee, climb, lie, search under pressure)? Roll FIRST: python3 /root/rpg/engine.py check <skill> <DV 10|13|15|18>, a fight: engine.py attack. Skills: {", ".join(load_skills())}. The HUD shows the roll. Nothing at risk: go to 2.
 2. Write the next scene INTO this command and run it. Only this shows, saves and voices the scene:
 python3 /root/rpg/turn.py <<'EOF'
 [Narrator]: <what happens, 2-3 short paragraphs in {i18n.name(i18n.current())}>
@@ -700,6 +715,8 @@ PLACEHOLDER = re.compile(r"<[^<>]+>")
 def act(args):
     """First command of every story turn. The action buttons carry it ready to run: a model runs an exact command
     far more reliably than it follows a reminder, and the steps it prints are the newest thing it reads."""
+    if args[:1] in (["-h"], ["--help"]):
+        return print(__doc__)  # a model that tries things out must not start a turn with it
     state = _need_state()
     if not rpgpaths.has_character(state):
         return status()

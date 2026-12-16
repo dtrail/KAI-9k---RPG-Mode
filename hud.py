@@ -167,8 +167,11 @@ ENGINE = "python3 /root/rpg/engine.py "
 HUD_CMD = "python3 /root/rpg/hud.py --tab "
 STORY = "story turn: run it, do the steps it prints, answer ONLY with the kai-ui block turn.py prints, never your own"
 MENU = "menu, no story turn: run it, answer ONLY with the kai-ui block it prints"
-GM_BLOCK = "GM: answer ONLY with this kai-ui block, unchanged:"
-GM_MENU = "GM: a menu, no story turn. Answer ONLY with this kai-ui block, unchanged:"
+# Kai draws a HUD only from a block marked kai-ui. Marked json or without its fence it stays a wall of text (a weak
+# substitute model did that on 2026-12-16, with Kai's own explanation of the format switched off).
+FENCE = " The first line of your answer is ```kai-ui (never ```json), the last one is ```."
+GM_BLOCK = "GM: answer ONLY with this kai-ui block, unchanged." + FENCE
+GM_MENU = "GM: a menu, no story turn. Answer ONLY with this kai-ui block, unchanged." + FENCE
 # Two forms go to engine.py as a whole; it prints the next screen itself.
 # Typed text travels through a quoted heredoc: quotes, $ and backticks in a name or look stay text.
 FORM_LANGUAGE = "run engine.py language <<'EOF' + this whole message + EOF; answer ONLY with the kai-ui block it prints"
@@ -546,9 +549,34 @@ def scene_visual_items(st, v, narration):
     return items
 
 
-def tab_action(v, scene, actions, narration, image=None, urls=None):
+MAX_ROLLS = 4
+
+
+def roll_cards(rolls):
+    """The dice of this scene as engine.py rolled them: what was tested, how the number came about, what came out."""
+    cards = []
+    for r in rolls or []:
+        if "hit" in r:
+            if cards:
+                cards[-1]["message"] += " · " + t("roll_hit", weapon=r["hit"] or t("roll_fists"), n=r["damage"])
+            continue
+        ok, dv = r.get("ok"), r.get("dv")
+        plus = [(t("stat_" + r["stat"]), r["attr"]), (t("roll_skill"), r["level"]), (clip(r["gear"][1], 40), r["gear"][0]),
+                (t("roll_hurt"), r["hurt"]), (t("roll_mod"), r["mod"])]
+        name = t("stat_" + r["on"]) if r["on"] == r["stat"] else t("skill_" + r["on"])
+        result = t({"crit": "roll_crit", "fumble": "roll_fumble"}.get(r.get("crit"), "roll_ok" if ok else "roll_open" if ok is None else "roll_fail"))
+        line = " ".join([t("roll_dice", a=r["dice"][0], b=r["dice"][1])] + [f"{signed(n)} {what}" for what, n in plus if n])
+        cards.append(alert(f"{line} = {r['total']}" + (" · " + t("roll_dv", dv=dv) if dv is not None else ""),
+                           f"🎲 {name}: {result}", "success" if ok else "info" if ok is None else "error"))
+    return cards[-MAX_ROLLS:]
+
+
+def tab_action(v, scene, actions, narration, image=None, urls=None, rolls=()):
     urls = urls or {}
-    ch = []
+    try:
+        ch = roll_cards(rolls)
+    except Exception:  # an odd entry costs the dice, never the scene
+        ch = []
     backdrop = next((u for k, u in urls.items() if k.startswith("loc:")), None)
     if backdrop:
         ch.append({"type": "image", "url": backdrop, "aspectRatio": 1.5})
@@ -829,6 +857,8 @@ def write_latest_scene(narration, v, actions=(), focus="", did=()):
         "did": list(did),  # what its DO line changed: a repeated turn.py must not do it twice
         "after": str((turn.get("action") if turn else last.get("after")) or ""),  # what led to it (no turn = a correction)
         "app": rpgpaths.app_run(),  # the WebUI notices when Kai was restarted since then
+        # what was rolled for it: shown in the HUD, not part of the text and so never voiced
+        "rolls": (turn.get("rolls") if turn else (last.get("rolls") or []) + (last.get("late_rolls") or [])) or [],
     }
     os.makedirs(rpgpaths.SAVE_DIR, exist_ok=True)
     rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, scene)
@@ -843,11 +873,11 @@ MAX_EVENTS = 5
 
 
 def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None,
-              size=SIZES[0], alone=False):
+              size=SIZES[0], alone=False, rolls=()):
     """Status and alerts, below them all tabs (or `alone`: one area with the way back to the story)."""
     v, area = view(st), area_key(tab)
     v["alone"], (v["most"], v["chars"]) = alone, size
-    build = {"action": lambda v: tab_action(v, scene, actions or [], narration, image, urls),
+    build = {"action": lambda v: tab_action(v, scene, actions or [], narration, image, urls, rolls),
              "character": lambda v: tab_character(v, urls), "inventory": tab_inventory, "quests": tab_quests,
              "map": tab_map, "settings": tab_settings}
 
@@ -880,17 +910,17 @@ def build_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, ima
     return {"type": "column", "children": root}
 
 
-def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None, alone=False):
+def fitted_hud(st, scene="", actions=None, narration="", alerts=(), tab=None, image=None, urls=None, alone=False, rolls=()):
     """The fullest HUD Kai can hand to the model in one piece."""
     for size in SIZES_ALL if alone else SIZES:
-        hud = build_hud(st, scene, actions, narration, alerts, tab, image, urls, size, alone)
+        hud = build_hud(st, scene, actions, narration, alerts, tab, image, urls, size, alone, rolls)
         if fits(hud):
             return hud
     keep = min(len(narration or ""), MAX_HUD)
     while not alone and keep > 200:  # a very long scene: the end is missing on screen, the WebUI still voices all of it
         keep = keep * 4 // 5
         shown = (narration[:keep].rsplit(None, 1) or [""])[0] + " …"  # never inside a word or tag
-        hud = build_hud(st, scene, actions, shown, alerts, tab, image, urls, SIZES[-1])
+        hud = build_hud(st, scene, actions, shown, alerts, tab, image, urls, SIZES[-1], rolls=rolls)
         if fits(hud):
             print("GM NOTE: the scene was too long for one screen, its end is cut off there. Keep scenes to "
                   "2-3 short paragraphs. Still answer with this HUD.", file=sys.stderr)
@@ -1019,7 +1049,8 @@ def main(argv=None):
     if not fresh and rpgpaths.app_restarted(rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)):
         alerts.append(alert(t("kai_restarted"), t("kai_restarted_title"), "warning"))
     try:
-        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls, alone)
+        rolls = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("rolls") if narration else ()
+        hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls, alone, rolls)
     except Exception as e:  # an odd save must never cost the player the HUD
         alerts.append(alert(t("hud_error", err=f"{type(e).__name__}: {e}"), t("hud"), "error"))
         hud = fallback_hud(alerts, a.scene, actions)

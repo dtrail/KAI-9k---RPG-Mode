@@ -90,6 +90,9 @@ def corrected(old, new):
 
 def main(argv=None):
     argv = list(argv if argv is not None else sys.argv[1:])
+    if argv[:1] in (["-h"], ["--help"]):  # not hud.py's options: models then try to pass the scene as arguments
+        print(__doc__.split("\n\nLines starting")[0] + "\n\nNo other arguments. Run it like this, once per turn.")
+        return 0
     if argv and not argv[0].startswith("-") and os.path.isfile(argv[0]):
         with open(argv.pop(0), encoding="utf-8") as f:
             raw = f.read()
@@ -108,7 +111,8 @@ def main(argv=None):
     text, old = scene_tags.normalize_scene(scene), str(last.get("text") or "")
     repeated = bool(text) and (text == old or not turn and corrected(old, text))
     book, path = (last, rpgpaths.LATEST_SCENE_PATH) if repeated or not (text or turn) else (
-        turn or {"action": "", "at": int(time.time()), "did": last.get("late")}, rpgpaths.OPEN_TURN_PATH)
+        turn or {"action": "", "at": int(time.time()), "did": last.get("late"), "rolls": last.get("late_rolls")},
+        rpgpaths.OPEN_TURN_PATH)
     did, unpaid = engine.do(opts["DO"], book.get("did") or [])
     if book:  # at once: a call that is stopped halfway and repeated must not book twice
         rpgpaths.save_json(path, book | {"did": did})

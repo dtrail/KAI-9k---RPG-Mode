@@ -6,7 +6,7 @@
 | Start of every story turn | `act "<what the player does>"` (story so far, where things stand, waiting events, next steps) |
 | The player uses an item or travels | `act --use "<item>"` · `act --travel "<place>"` (starts the turn and does it) |
 | Only look up where things stand | `status` |
-| Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard) |
+| Risky action | `check <skill or attribute> <DV> [+1/-1]` (DV 10 easy, 13 normal, 15 hard, 18 very hard). The HUD shows every roll above the scene by itself: no numbers in the text, they would be voiced |
 | Player attacks | `attack [weapon] [DV]` (equipped weapon by default, DV 13) |
 | Player is hit | `damage <dice>` (`--ap` ignores armor) |
 | Healing | `heal <dice>` · stimpack: `item use "Stimpack"` heals by itself |
@@ -87,7 +87,8 @@ A place that is not on the map yet: add it to `map.nodes` in state.json (id, nam
 discovered) and connect it in `map.edges`. This is the only hand edit allowed.
 
 ## When the HUD goes wrong
-Raw `[Narrator]:` tags, empty cards, no status bar = you wrote the block yourself. Redo the turn with turn.py.
+The player sees JSON instead of the HUD = the block was not marked ```` ```kai-ui ````: run `python3 /root/rpg/hud.py --tab action` and copy
+its block with both fence lines. Raw `[Narrator]:` tags, empty cards, no status bar = you wrote the block yourself. Redo the turn with turn.py.
 If the player writes "HUD": redo the last turn properly.
 
 ## Never

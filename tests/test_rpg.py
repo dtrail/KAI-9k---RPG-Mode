@@ -1489,9 +1489,17 @@ class ButtonContractTests(unittest.TestCase):
         for want in ("act", "act --pick", "act --use", 'act --use "<inv_use>"', "act --travel"):
             self.assertIn("python3 /root/rpg/engine.py " + want, seen)
 
+    @staticmethod
+    def steps():
+        import engine
+        return engine.next_steps()
+
     def test_soul_explains_what_buttons_send(self):
         with open(os.path.join(ROOT, "prompts", "soul.txt"), encoding="utf-8") as f:
             soul = f.read()
+        for text in (soul.lower(), self.steps().lower()):  # Kai has no switch for it, and the pasted soul may be an old one
+            self.assertIn("no thinking / reasoning", text)
+            self.assertIn("complete and tested", text)
         for want in ("Responded with: run: …, gm: …", "`run:` is the exact command to run first", "`menu` = no story turn",
                      "engine.py act", "ONLY the kai-ui block turn.py printed, unchanged"):
             self.assertIn(want, soul)
@@ -1696,7 +1704,7 @@ class TurnScriptTests(unittest.TestCase):
             soul = f.read()
         with open(os.path.join(ROOT, "prompts", "heartbeat.md"), encoding="utf-8") as f:
             beat = f.read()
-        self.assertLessEqual(len(soul), 2600)
+        self.assertLessEqual(len(soul), 2800)
         self.assertLessEqual(len(beat), 1000)
         for want in ("turn.py", "engine.py act", "check", "never edit state.json", "ACTIONS:", "LOG:"):
             self.assertIn(want, soul)
@@ -2324,6 +2332,51 @@ class StoryTurnTests(unittest.TestCase):
                 self.assertIn("schreib „weiter“", t(page))
             self.assertNotIn("Kai wurde neu gestartet", t(self.turn("[Narrator]: Sonne.")))
             self.assertNotIn("Kai wurde neu gestartet", t(self.menu("inventory")))
+
+    def test_the_player_sees_every_roll_and_never_hears_it(self):
+        action = lambda ui: texts({"type": "column", "children": tab(ui, "action")})  # noqa: E731
+        dice = lambda *n: mock.patch("random.randint", side_effect=list(n))  # noqa: E731
+        self.run_engine("act", "Hacken")
+        with dice(3, 5):
+            out = self.run_engine("check", "Hacken", "13")
+        self.assertIn("no numbers in the scene", out)
+        total = re.search(r"→ (\d+)", out)[1]
+        ui = self.turn("[Narrator]: Das Schloss summt.\nACTIONS: Weiter")
+        for page in (ui, self.menu("inventory")):  # still there after looking into another tab
+            self.assertRegex(action(page), r"🎲 Hacken: (Erfolg|Fehlschlag)")
+            self.assertIn("2W6 (3 und 5)", action(page))
+            self.assertIn(f"= {total} · nötig: 13", action(page))
+        first = next(n for n in tab(ui, "action"))
+        self.assertEqual(first["type"], "alert")  # above the story
+        scene = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH)
+        self.assertEqual(scene["text"], "[Narrator]: Das Schloss summt.")  # that is all the voices get
+        self.assertIn("🎲", action(self.turn("[Narrator]: Das Schloss summt laut.\nACTIONS: Weiter")))  # only corrected
+        self.run_engine("act", "Weiter")
+        self.assertNotIn("🎲", action(self.turn("[Narrator]: Dahinter liegt ein leerer Gang voller Staub.")))
+        with dice(6, 6, 4, 2):  # without `act`: for the next scene; double six, weapon 1d6 or 2d6 …
+            with mock.patch.object(sys.modules["engine"], "roll", return_value=(4, "x")):
+                self.run_engine("attack")
+        ui = self.turn("[Narrator]: Ein Schuss, dann Stille über dem Hof.")
+        self.assertIn("Kritischer Erfolg", action(ui))
+        self.assertIn("8 Schaden", action(ui))
+        self.run_engine("act", "Reden")
+        for _ in range(9):
+            self.run_engine("check", "PRES", "10")
+        ui = self.turn("[Narrator]: Er hört dir zu und nickt am Ende.")
+        self.assertEqual(sum("🎲" in (n.get("title") or "") for n in kai_ui.each(ui, "alert")), hud.MAX_ROLLS)
+        self.assertIn("Präsenz", action(ui))
+        for junk in ([{"on": 5}], ["x"], 7):  # never at the price of the scene
+            rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH) | {"rolls": junk})
+            self.assertIn("Er hört dir zu", action(self.menu("inventory")))
+
+    def test_asking_for_help_shows_the_one_way_and_starts_nothing(self):
+        for flag in ("-h", "--help"):
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "turn.py"), flag], capture_output=True, text=True, env=dict(os.environ))
+            self.assertIn("turn.py <<'EOF'", r.stdout)
+            self.assertNotIn("--scene", r.stdout + r.stderr)
+            self.assertNotIn("kai-ui\n", r.stdout)
+            self.assertIn("ALWAYS first in a turn", self.run_engine("act", flag))
+            self.assertFalse(os.path.exists(rpgpaths.OPEN_TURN_PATH))
 
     def test_damaged_turn_files_cost_no_scene(self):
         for junk in ("[1, 2]", '"x"', "null", "{", ""):
