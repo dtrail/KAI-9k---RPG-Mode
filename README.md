@@ -2,9 +2,26 @@
 
 ## ✅ Status: *Stable*
 
-> 🚀 **There is a much better version: [Neon Ash](https://github.com/dtrail/Neon-Ash).** Inside Kai this game is rather slow, because
-> the model has to run the commands and copy the whole screen in every turn. Neon Ash is the same game without Kai: it runs in the
-> browser on Android, Windows, macOS and Linux, and a turn takes a few seconds. This repository stays as it is.
+**************************************************************************************************************************************
+🚀 **There is a much better version: PLEASE READ!** 
+
+Inside Kai this game is rather slow, because the model has to run the commands and copy the whole screen in every turn. [Neon Ash](https://github.com/dtrail/Neon-Ash) is
+the same game without Kai: it runs in the browser on Android, Windows, macOS and Linux, and a turn takes a few seconds. 
+
+I was sick of all the paywalls that apps like Voyage, etc. are dropping in our faces! 
+I get it. One wants to make money - but we can very easily have the same kind of fun FOR F*CKING FREE!
+
+*In fact, this is the first AI RPG GM that runs fast, is entirely free to use (with several free providers) and provides similar 
+features and quality compared to apps like Voyage, AI Dungeon, and so on! Visit my other repo and enjoy the game blazingly fast and
+stable! And it's well optimized to even run on your phone (if you wish)!*
+
+*It does NOT take millions of tokens just to set it up and generate your world! It won't eat up your free tier limits within minutes!
+It just works and is fun!*
+
+**Here you go:  [Neon Ash](https://github.com/dtrail/Neon-Ash).**
+
+*This repository here stays as it is. No further updates, since it works so much better within its own environment.*
+**************************************************************************************************************************************
 
 > ⚠️ **Play in Kai's normal chat. Do NOT use Kai's interactive mode.** Kai's own prompt in interactive mode makes the model build
 > its own UI instead of the game's HUD; you get a few buttons, no free-action field and no voice. In the normal chat every turn
@@ -28,6 +45,7 @@ The AI model is the Game Master (GM); scripts do everything that must be exact:
 - `engine.py` rolls the dice and keeps every number (HP, credits, items, quests): the GM never edits the save by hand,
 - `turn.py` takes the scene as plain text and prints the finished in-chat HUD (`kai-ui`, built by `hud.py`),
 - `server.py` runs an optional WebUI for voices, pictures and settings.
+
 
 The save (`state.json`) lives outside the code, so updates never touch your game.
 
