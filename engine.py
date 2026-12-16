@@ -655,7 +655,8 @@ def add_event(text):
     state = _need_state()
     state["pending_events"] = ((state.get("pending_events") or []) + [text.strip()])[-MAX_WAITING:]
     save_state(state)
-    print(f"EVENT WAITING: {text.strip()}")
+    # a tap on the notification opens Kai's heartbeat chat, and the game's chat loses its commands when it is opened again
+    print(f"EVENT WAITING: {text.strip()}\nPush notification: {text.strip()} ({i18n.t('back_to_game')})")
 
 
 def next_steps():
@@ -686,7 +687,7 @@ def last_log(n):
 def recap():
     """The story so far, from the files: the GM may sit in a new chat or have lost the beginning of this one."""
     lines = [ln[:200] for ln in last_log(6)]
-    scene = str((rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH) or {}).get("text") or "").replace("\n\n", "\n")
+    scene = str(rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH).get("text") or "").replace("\n\n", "\n")
     if lines or scene:
         print("STORY SO FAR (already told, go on from here):")
         end = "… " + scene[-500:].split(" ", 1)[-1] if len(scene) > 500 else scene
@@ -702,17 +703,22 @@ def act(args):
     state = _need_state()
     if not rpgpaths.has_character(state):
         return status()
+    picked = args[:1] == ["--pick"]  # a button of the last scene, not a typed action
+    args = args[1:] if picked else args
     how = args[0] if args and args[0] in ("--use", "--travel") else None
     what = " ".join(args[1:] if how else args).strip()
     if how and (not what or PLACEHOLDER.fullmatch(what)):
         return print(f"NOT DONE: put what the player chose (it stands in their message) after act {how} and run it again.")
     text = {"--use": f"use {what}", "--travel": f"travel to {(find_node(state, what) or {}).get('name', what)}"}.get(
         how, "" if PLACEHOLDER.fullmatch(what) else what)
-    now, last = time.time(), rpgpaths.load_json(rpgpaths.OPEN_TURN_PATH) or {}
+    now, last = time.time(), rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
     again = last.get("action") == text and now - _int(last.get("at")) < 180  # the same call repeated
     if last and not again:
         print(f"MISSED TURN: after the last action ({last.get('action') or 'typed by the player'}) no new scene went "
               "through turn.py: nothing of it was saved or voiced. Put what happened there into DO and LOG as well.")
+    elif picked and not last and not offered(text):
+        print("MISSED TURN? The last saved scene has no such button. A scene that stands in the chat but not in STORY SO FAR "
+              "never went through turn.py: it was not saved or voiced. Put what happened there into DO and LOG as well.")
     if not again:
         rpgpaths.save_json(rpgpaths.OPEN_TURN_PATH, {"action": text, "at": int(now), "did": []})
     print(f"PLAYER ACTION: {text or 'what the player just wrote'}")
@@ -732,6 +738,18 @@ def act(args):
     recap()
     status(most=12)
     print(next_steps())
+
+
+def offered(label):
+    """Is this a button of the last saved scene, or the one that led to it (`act` run again after turn.py)?
+    If not, the GM probably wrote a scene and a HUD of its own in between."""
+    import difflib
+    scene = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)
+    if "after" not in scene:
+        return True  # no scene yet, or saved by an older version: nothing to compare with
+    known = [scene["after"]] + [a.get("label") if isinstance(a, dict) else a for a in scene.get("actions") or []]
+    plain = [re.sub(r"\W+", "", str(x)).lower() for x in [label] + known]  # the GM may change quotes or dots
+    return bool(difflib.get_close_matches(plain[0], plain[1:], 1, 0.75))
 
 
 def remember_done(args):
@@ -786,7 +804,7 @@ def do(lines, done=()):
             out, ok = io.StringIO(), False
             try:
                 with contextlib.redirect_stdout(out):
-                    ok = booked(args)
+                    ok = booked(args) or args[0] == "condition"  # unchanged = it was like that already
                 print(out.getvalue().strip()[:200])  # short: the HUD follows, and Kai cuts an output that is too long
             except (Exception, SystemExit) as e:
                 print(f"DO failed '{key}': {e}")

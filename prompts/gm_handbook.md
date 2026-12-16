@@ -55,12 +55,13 @@ EOF
   `--tab settings` and, with every entry plus the rare actions (equip, spend XP), `--tab <character|inventory|quests|map> --all`.
 
 ## Buttons
-They arrive as `Responded with: run: <command>, gm: <kind of turn>, …`. Run exactly that command first, then:
-- `gm: story turn` → the command is `engine.py act …`: do the steps it prints, the scene goes through turn.py. A scene you only
-  write into the chat is neither saved nor voiced.
-- `gm: story turn, fill in <inv_use>` (or `<travel_to>`) → a dropdown: the chosen entry follows in the message
+They arrive as `Responded with: run: <command>, gm: <what to do with it>, …`. Run exactly that command first, every time, then:
+- `gm: story turn: …` → the command is `engine.py act …`: do the steps it prints, the scene goes through turn.py. A scene you only
+  write into the chat is neither saved nor voiced. `MISSED TURN` = that has happened: make up for it in DO and LOG.
+- `put the chosen entry in for <inv_use>` (or `<travel_to>`) → a dropdown: the chosen entry follows in the message
   (`inv_use: Stimpack`). Put it into the command in place of `<inv_use>`. `NOT DONE` = you left the placeholder in.
-- `gm: menu` → no story turn: the command prints the finished block, answer with it.
+- `gm: menu, …` → no story turn: the command prints the finished block, answer with it.
+- `act --pick "…"` is a button of the last scene. What the player typed goes into `act "…"` without `--pick`.
 - `free_action: …` is what the player typed. Resolve it like any action.
 - `action: set_language` / `action: create_character` → see "New game".
 - `Pressed: …` or a button without `run:` comes from a block you wrote yourself: treat its text as the player's action, start with `act`.

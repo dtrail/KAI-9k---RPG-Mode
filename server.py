@@ -926,8 +926,8 @@ async def api_latest_scene(after: str = None, wait: float = 0):
         stamp = _scene_stamp()
         if stamp != seen:
             seen = stamp
-            scene = load_json(LATEST_SCENE_PATH) if stamp else {}
-            found = {"exists": True, "scene": scene} if scene else {"exists": False}
+            scene = rpgpaths.load_dict(LATEST_SCENE_PATH) if stamp else {}
+            found = {"exists": True, "scene": scene, "kai_restarted": rpgpaths.app_restarted(scene)} if scene else {"exists": False}
             if after is None or scene and str(scene.get("id") or scene.get("text")) != after:
                 return found
         if time.monotonic() >= end:
@@ -1243,7 +1243,7 @@ def api_tts_scene(req: TTSSceneRequest):
     untagged paragraphs fall back to the narrator (see scene_tags.py)."""
     if not os.path.exists(LATEST_SCENE_PATH):
         raise HTTPException(status_code=404, detail="No last scene found")
-    scene = load_json(LATEST_SCENE_PATH)
+    scene = rpgpaths.load_dict(LATEST_SCENE_PATH)
     segs = scene_segments(scene.get("text", ""))
     if not segs:
         raise HTTPException(status_code=404, detail="Scene is empty")

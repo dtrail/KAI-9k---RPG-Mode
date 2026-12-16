@@ -70,7 +70,8 @@ Talk to me in my language. Run the commands yourself with the shell tool; show m
    a) Show the full content of `/root/rpg/prompts/soul.txt` in ONE code block and tell me to paste it into Kai's Soul / system instructions (replacing the old one).
    b) Show the full content of `/root/rpg/prompts/heartbeat.md` in ONE code block and tell me to enable the Heartbeat in Kai's agent settings and paste it there.
    c) Tell me to open http://127.0.0.1:8000 in the browser, tick "Enable pictures" (keep Pollinations) and "Enable voice narration" (Gemini TTS with an API key from a second Google account is best; offline voices: `sh /root/rpg/install_local_tts.sh`), save, and set the browser's battery usage to "Unrestricted" in Android's settings.
-   d) Tell me to play ONLY in Kai's normal chat, never in interactive mode, and to start a NEW chat after pasting the soul, then write "new game".
+   d) Tell me to open Kai's settings, tab "General", and to switch OFF "Dynamic UI" (it makes the model invent its own buttons; the game's HUD is shown anyway) and to switch ON "Daemon Mode" (Android then closes Kai less often).
+   e) Tell me to play ONLY in Kai's normal chat, never in interactive mode, and to start a NEW chat after pasting the soul, then write "new game". Whenever Kai was closed or restarted, or I opened another chat in between (tapping a heartbeat message does that too): a new chat again, and write "continue".
 Rules: do not change any file in `/root/rpg/`; never put API keys into the repo; do not start the game in this chat.
 ```
 
@@ -85,7 +86,10 @@ Rules: do not change any file in `/root/rpg/`; never put API keys into the repo;
 3. **Soul:** paste [`prompts/soul.txt`](prompts/soul.txt) into Kai's Soul / system instructions.
 4. **Heartbeat:** enable it in Kai's agent settings and paste [`prompts/heartbeat.md`](prompts/heartbeat.md).
    It runs silently, advances world time, rolls background events and sends a push notification when something happens.
-5. Open Kai's **normal chat** (not interactive mode) and say something like:
+5. **Kai's settings, tab *General*:** switch *Dynamic UI* **off** and *Daemon Mode* **on**.
+   Dynamic UI tells the model to invent buttons and forms of its own; the game's HUD is shown anyway. The switch counts for
+   new chats. Daemon Mode makes Android close Kai less often while you are in the browser.
+6. Open Kai's **normal chat** (not interactive mode) and say something like:
    > *"Wake up, Runner. Let's start the adventure in Neon Ash."*
 
 The GM creates the save, starts the WebUI and shows the language picker, then the character form.
@@ -275,6 +279,22 @@ Each scene takes a few seconds to load before it plays, the first one a bit long
 > Otherwise Android may stop the browser in the background and narration stops mid-scene.
 > The same applies to the Kai app if heartbeat events stop arriving.
 
+### 🧯 The story goes on in the chat, but the WebUI shows an old scene
+
+No voice and no picture either? Then the GM wrote the scene into the chat itself instead of running the game's commands, and nothing
+of it was saved. The line above the scene in the WebUI tells when the last real one came in.
+
+1. Press the next button in the chat. It carries the command, and the GM is told to make up for what it missed.
+2. If it happens again: open a **new chat** in Kai and write "continue". The game goes on from the last saved scene.
+
+**Start a new chat and write "continue" whenever you come back to the game:** after Kai was closed or restarted, and after you opened
+another chat in Kai (tapping a heartbeat message does that too). Kai (3.3.0) keeps the text of a chat, but not the commands the GM ran in it.
+The model then sees only finished HUDs, copies them and makes up scenes; Gemini may refuse such a chat altogether, and another
+configured service answers instead (*"Answered by …"* below the message). After a restart the HUD and the WebUI remind you until the
+next scene is saved. Every saved scene is still there, and a short new chat also answers faster.
+
+Check that *Dynamic UI* is off (Kai's settings, tab *General*).
+
 ### 🗣️ Speaker tags
 
 The GM writes every scene with speaker tags. You never see the tags themselves, only who speaks:
@@ -383,10 +403,13 @@ Pictures are **optional**: switch them on in the WebUI (*"Enable pictures"*) and
 - **Pages on demand:** `python3 /root/rpg/hud.py --tab settings`, `--tab inventory --all`; back to the last scene: `--tab action`.
 - **Size limit:** Kai cuts a command's output in the middle at 15,000 characters and the packed tool result at 20,000; half a HUD
   makes the model invent the rest. `fitted_hud()` keeps every block below that.
-- **Buttons** carry `run` (the exact command) and `gm` (`story turn` or `menu`). Story buttons run `engine.py act "<choice>"`, items and
-  trips `act --use` / `act --travel`: it prints the story so far, where things stand and the next steps including the `turn.py`
-  template. Models run an exact command far more reliably than they follow a reminder. If a turn never reached `turn.py`,
-  the next `act` tells the GM. Extra values from extended rule sets show up automatically under Character.
+- **Buttons** carry `run` (the exact command) and `gm` (what to do with it, in full: "run it, …, answer ONLY with the kai-ui block …").
+  Story buttons run `engine.py act --pick "<choice>"`, items and trips `act --use` / `act --travel`: it prints the story so far, where
+  things stand and the next steps including the `turn.py` template. **Do not shorten either half:** a reminder without a command
+  made Gemini write scene and HUD itself, and a bare "story turn" relies on a soul that may be an old one. Cost: about one second per turn.
+- **Skipped turns:** `act` tells the GM when the last action never reached `turn.py`, and when a pressed button belongs to no saved
+  scene. `latest_scene.json` also remembers the process number of the Kai app (`rpgpaths.app_run()`), so HUD and WebUI notice a restart.
+- Extra values from extended rule sets show up automatically under Character.
 - **Scene tags:** `scene_tags.py` normalises them and `hud.py` stores the scene in `/root/rpg_save/latest_scene.json` for the WebUI.
 - **Texts:** every player-facing text is in `lang/en.json` and `lang/de.json`; the WebUI page is `webui.html` with `{{keys}}`.
 - **Prompts:** `prompts/soul.txt` (about 2 KB, story and turn flow), `prompts/heartbeat.md` (under 1 KB),

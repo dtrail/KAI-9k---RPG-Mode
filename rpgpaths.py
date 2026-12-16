@@ -64,6 +64,28 @@ def _lenient(raw):
     return re.sub(r',(\s*[}\]])', r'\1', raw)
 
 
+def app_run(proc="/proc"):
+    """The process number of the Kai app we run in, 0 = unknown. Another number = the app was restarted.
+    Kai starts proot and proot traces everything in the sandbox, so the parent of our tracer is the app itself,
+    also for a server in the background whose own parent is long gone."""
+    def status(pid):
+        with open(f"{proc}/{pid}/status", encoding="utf-8", errors="replace") as f:
+            return dict(line.split(":\t", 1) for line in f.read().splitlines() if ":\t" in line)
+    try:
+        proot = status(int(status("self")["TracerPid"]))
+        app = int(proot["PPid"]) if "proot" in proot["Name"] else 0
+        return app if app > 1 else 0  # 1 = the app is gone, this proot has outlived it
+    except (OSError, KeyError, ValueError):
+        return 0
+
+
+def app_restarted(scene):
+    """Was Kai restarted since this scene was saved? A chat that Kai loads again has lost every tool call: the model
+    then sees only finished HUDs, copies them and makes up scenes instead of running the commands."""
+    then, now = scene.get("app"), app_run()
+    return bool(then and now and then != now)
+
+
 def load_json(path, default=None):
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -76,6 +98,12 @@ def load_json(path, default=None):
         except ValueError:
             continue
     return default
+
+
+def load_dict(path):
+    """For the small files of a turn: the JSON object in it, {} if the file is missing, broken or holds something else."""
+    data = load_json(path)
+    return data if isinstance(data, dict) else {}
 
 
 def read_stdin(wait=2.0):

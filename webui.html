@@ -62,6 +62,7 @@
         <div class="card" id="vn-box">
             <h3>{{w_last_scene}}</h3>
             <div id="vn-time" style="font-size:0.75rem; opacity:0.7; margin-bottom:4px;"></div>
+            <div id="kai-restarted" hidden style="border-left:3px solid var(--accent2); padding:4px 8px; margin-bottom:6px;">{{w_kai_restarted}}</div>
             <div id="vn-text" class="vn-dialog" style="margin-left:0">{{w_waiting}}</div>
             <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                 <button onclick="playLatest(true)" style="font-size:0.75rem;">{{w_narrate}}</button>
@@ -70,6 +71,7 @@
             </div>
             <div id="tts-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
             <div id="awake-status" style="font-size:0.75rem; opacity:0.8; margin-top:4px;"></div>
+            <details style="font-size:0.8rem; margin-top:6px;"><summary>{{w_behind_title}}</summary>{{w_behind}}</details>
         </div>
     </div>
 
@@ -300,6 +302,7 @@ async function checkNewScene(wait) {
             if (lastSceneId === null) lastSceneId = '';  // no scene yet: the first one that appears is new
             return true;
         }
+        document.getElementById('kai-restarted').hidden = !data.kai_restarted;
         let id = data.scene.id || data.scene.text;
         if (lastSceneId === null) { lastSceneId = id; renderScene(data.scene); return true; }
         if (id === lastSceneId) return true;

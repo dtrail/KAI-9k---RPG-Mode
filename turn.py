@@ -104,8 +104,7 @@ def main(argv=None):
     if hud.no_character(before):
         return hud.main([])  # shows the setup screen; nothing is logged, painted or voiced
     import engine
-    last, turn = ((lambda d: d if isinstance(d, dict) else {})(rpgpaths.load_json(f))
-                  for f in (rpgpaths.LATEST_SCENE_PATH, rpgpaths.OPEN_TURN_PATH))
+    last, turn = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH), rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH)
     text, old = scene_tags.normalize_scene(scene), str(last.get("text") or "")
     repeated = bool(text) and (text == old or not turn and corrected(old, text))
     book, path = (last, rpgpaths.LATEST_SCENE_PATH) if repeated or not (text or turn) else (

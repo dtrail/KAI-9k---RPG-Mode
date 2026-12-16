@@ -158,13 +158,15 @@ def text(value, style=None, bold=None, color=None):
     return n
 
 
-# Kai puts a button's data into the model's next message: "Responded with: run: <command>, gm: <kind of turn>".
-# The model types every button again in every turn, so a button carries only its exact command. What to do after
-# that stands in the command's output: reading is cheap, and it is the newest text then. (2026-12-15: story buttons
-# with a reminder instead of a command made the model write scene and HUD itself: no voice, no log.)
+# Kai puts a button's data into the model's next message: "Responded with: run: <command>, gm: <what to do with it>".
+# Every button says all of it by itself, although the model types it again in every turn: buttons with a reminder but no
+# command made Gemini write scene and HUD itself (2026-12-15: nothing saved, no voice, no picture). Nothing else is certain
+# to help: the pasted soul may be an old one, Kai's own prompt after it wants "Responded with: …" answered with text or UI,
+# and a chat that Kai loads again after a restart holds no tool call any more, only finished HUDs to imitate.
 ENGINE = "python3 /root/rpg/engine.py "
 HUD_CMD = "python3 /root/rpg/hud.py --tab "
-STORY, MENU = "story turn", "menu"  # the soul explains both
+STORY = "story turn: run it, do the steps it prints, answer ONLY with the kai-ui block turn.py prints, never your own"
+MENU = "menu, no story turn: run it, answer ONLY with the kai-ui block it prints"
 GM_BLOCK = "GM: answer ONLY with this kai-ui block, unchanged:"
 GM_MENU = "GM: a menu, no story turn. Answer ONLY with this kai-ui block, unchanged:"
 # Two forms go to engine.py as a whole; it prints the next screen itself.
@@ -209,15 +211,20 @@ def each_button(v, entries, cmd, area=None):
         button(x[0], "outlined", {"run": f"{ENGINE}{cmd} {arg(x[1])}{after}", "gm": gm}) for x in entries[:v["most"]]]}] if entries else []
 
 
+def picked(sid):
+    """The story turn of a dropdown or text field: the choice follows in the message as "<sid>: <entry>";
+    engine.py notices a <sid> that nobody filled in."""
+    return STORY.replace("run it", f"put the chosen entry in for <{sid}> and run it")
+
+
 def choices(v, sid, entries, label, cmd):
     """A story turn with one of several things: a few buttons, or one dropdown that is shorter than many buttons.
     entries = [(button text, value for the command, name in the dropdown)]."""
     if v["alone"] or len(entries) <= 2:
         return each_button(v, entries, cmd)
     names = list(dict.fromkeys(name for _, _, name in entries))[:60]
-    # the chosen entry follows in the message as "<sid>: <name>"; engine.py notices a <sid> that nobody filled in
     return [{"type": "select", "id": sid, "options": names, "selected": names[0]},
-            button(label, "tonal", {"run": f'{ENGINE}{cmd} "<{sid}>"', "gm": f"{STORY}, fill in <{sid}>"}, [sid])]
+            button(label, "tonal", {"run": f'{ENGINE}{cmd} "<{sid}>"', "gm": picked(sid)}, [sid])]
 
 
 # Kai's own defaults (KaiUiRenderer.kt): left out, the screen stays the same.
@@ -553,7 +560,7 @@ def tab_action(v, scene, actions, narration, image=None, urls=None):
         ch.append(text(scene, "body", bold=bool(narration)))
     for i, a in enumerate(actions):
         label = str(a.get("label") or a.get("event") or "?") if isinstance(a, dict) else str(a)
-        ch.append(act_button(label, "filled" if i == 0 else "tonal" if i == 1 else "outlined"))
+        ch.append(act_button(label, "filled" if i == 0 else "tonal" if i == 1 else "outlined", "--pick " + arg(label)))
     ch.append({"type": "text_input", "id": "free_action", "label": t("free_action"),
                "placeholder": t("free_action_hint", name=v["name"])})
     ch.append(act_button(t("do_it"), "filled", "", ["free_action"]))
@@ -727,7 +734,7 @@ def tab_map(v):
         sectors = [(str(s),) * 3 for s in few(v, v["sectors"]) if s != v["location"]]
         return ch + [info] + choices(v, "travel_to", sectors, t("travel"), "act --travel") + ([] if sectors else [
             {"type": "text_input", "id": "travel_to", "placeholder": t("travel_target")},
-            button(t("travel"), "tonal", {"run": ENGINE + 'act --travel "<travel_to>"', "gm": STORY + ", fill in <travel_to>"},
+            button(t("travel"), "tonal", {"run": ENGINE + 'act --travel "<travel_to>"', "gm": picked("travel_to")},
                    ["travel_to"])])
     nodes, _, here = mapview.map_data(st)
     if webui_running():
@@ -799,7 +806,7 @@ def scene_warning(narration):
         msg = ("no new scene, the last one is shown again (fine for a menu). A new scene goes through turn.py, "
                "otherwise nothing is voiced. Still answer with this HUD.")
     else:
-        last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
+        last = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)
         if last.get("text") and scene_tags.normalize_scene(narration) == last["text"]:
             msg = ("same scene text as before, not voiced again (fine if you only re-created the HUD). "
                    "Next turn, pass the NEW scene to turn.py. Still answer with this HUD.")
@@ -812,6 +819,7 @@ def write_latest_scene(narration, v, actions=(), focus="", did=()):
     tagged = scene_tags.normalize_scene(narration)
     if not tagged:
         return None
+    turn, last = rpgpaths.load_dict(rpgpaths.OPEN_TURN_PATH), rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)
     scene = {
         "id": f"{int(time.time() * 1000)}",
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -819,6 +827,8 @@ def write_latest_scene(narration, v, actions=(), focus="", did=()):
         "speakers": scene_tags.speakers(tagged), "text": tagged,
         "actions": list(actions), "focus": focus,  # to show the scene again after a menu
         "did": list(did),  # what its DO line changed: a repeated turn.py must not do it twice
+        "after": str((turn.get("action") if turn else last.get("after")) or ""),  # what led to it (no turn = a correction)
+        "app": rpgpaths.app_run(),  # the WebUI notices when Kai was restarted since then
     }
     os.makedirs(rpgpaths.SAVE_DIR, exist_ok=True)
     rpgpaths.save_json(rpgpaths.LATEST_SCENE_PATH, scene)
@@ -983,7 +993,7 @@ def main(argv=None):
         if narration and problem != "stale":  # never re-send an old scene to the WebUI (it would be voiced again)
             write_latest_scene(narration, view(st), actions, a.scene, a.did)
         elif not narration and not alone:
-            last = rpgpaths.load_json(rpgpaths.LATEST_SCENE_PATH, {}) or {}
+            last = rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)
             narration = str(last.get("text") or "")
             if not actions and isinstance(last.get("actions"), list):
                 actions = last["actions"]
@@ -1006,6 +1016,8 @@ def main(argv=None):
         alerts.append(alert(image_err, t("pictures"), "info"))
     if guard_findings:
         alerts.append(alert(t("code_changed", list="; ".join(guard_findings)), t("code_guard"), "error"))
+    if not fresh and rpgpaths.app_restarted(rpgpaths.load_dict(rpgpaths.LATEST_SCENE_PATH)):
+        alerts.append(alert(t("kai_restarted"), t("kai_restarted_title"), "warning"))
     try:
         hud = fitted_hud(st, a.scene, actions, narration, alerts, area, image, urls, alone)
     except Exception as e:  # an odd save must never cost the player the HUD
